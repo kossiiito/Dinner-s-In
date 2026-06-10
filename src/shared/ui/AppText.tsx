@@ -1,22 +1,28 @@
 import React from 'react';
 import { StyleSheet, Text as RNText, TextProps } from 'react-native';
 
-import { useAppTheme } from '../theme/ThemeProvider';
+import { typography } from '@/shared/theme/typography';
+import { useAppTheme } from '@/shared/theme/ThemeProvider';
 
 type Props = TextProps & {
-  variant?: 'title' | 'body' | 'muted';
+  variant?: 'title' | 'subtitle' | 'body' | 'muted' | 'label' | 'caption';
 };
 
 export function AppText({ variant = 'body', style, ...rest }: Props) {
   const { palette } = useAppTheme();
-  const color = variant === 'muted' ? palette.textMuted : palette.text;
-  const fontSize = variant === 'title' ? 22 : 16;
-  const fontWeight = variant === 'title' ? '700' : '400';
-  return <RNText style={[styles.base, { color, fontSize, fontWeight }, style]} {...rest} />;
+
+  const variantStyle = {
+    title: { ...typography.title, color: palette.text },
+    subtitle: { ...typography.subtitle, color: palette.text },
+    body: { ...typography.body, color: palette.text },
+    muted: { ...typography.body, color: palette.textMuted },
+    label: { ...typography.label, color: palette.text },
+    caption: { ...typography.caption, color: palette.textMuted },
+  }[variant];
+
+  return <RNText style={[styles.base, variantStyle, style]} {...rest} />;
 }
 
 const styles = StyleSheet.create({
-  base: {
-    lineHeight: 22,
-  },
+  base: {},
 });

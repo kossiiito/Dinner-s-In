@@ -1,76 +1,116 @@
-import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import React from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Linking, StyleSheet, View } from 'react-native';
 
-import type { MainTabParamList } from '@/app/navigation/types';
-import { PrimaryButton } from '@/shared/ui/PrimaryButton';
-import { Screen } from '@/shared/ui/Screen';
-import { AppText } from '@/shared/ui/AppText';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
+import { usePreferencesSync } from '@/features/preferences/hooks/usePreferencesSync';
+import { getBillingService } from '@/services/billing';
+import { env } from '@/shared/api/env';
+import { bg } from '@/shared/i18n/strings';
+import { useOnboardingStore } from '@/shared/storage/onboardingStore';
 import { useSettingsStore, ThemePreference } from '@/shared/storage/settingsStore';
-import { useAppTheme } from '@/shared/theme/ThemeProvider';
-
-type Props = BottomTabScreenProps<MainTabParamList, 'Settings'>;
+import { spacing } from '@/shared/theme/spacing';
+import { Badge } from '@/shared/ui/Badge';
+import { Card } from '@/shared/ui/Card';
+import { Chip } from '@/shared/ui/Chip';
+import { PrimaryButton } from '@/shared/ui/PrimaryButton';
+import { AppText } from '@/shared/ui/AppText';
 
 function open(url: string) {
   void Linking.openURL(url);
 }
 
-export function SettingsScreen({ navigation }: Props) {
-  const { palette } = useAppTheme();
+const themeLabels: Record<ThemePreference, string> = {
+  system: 'Системна',
+  light: 'Светла',
+  dark: 'Тъмна',
+};
+
+type Props = {
+  onOpenPaywall?: () => void;
+};
+
+export function SettingsScreen({ onOpenPaywall }: Props) {
   const theme = useSettingsStore((s) => s.theme);
   const setTheme = useSettingsStore((s) => s.setTheme);
+  const { user, signOut } = useAuthSession();
+  const goals = useOnboardingStore((s) => s.goals);
+  const dietTags = useOnboardingStore((s) => s.dietTags);
+  const allergens = useOnboardingStore((s) => s.allergens);
+  const { syncNow, isSyncing, prefsSynced } = usePreferencesSync();
+  const [planTier, setPlanTier] = useState('free');
+  const [restoring, setRestoring] = useState(false);
+
+  useEffect(() => {
+    void getBillingService()
+      .getPlanTier()
+      .then(setPlanTier);
+  }, []);
 
   const modes: ThemePreference[] = ['system', 'light', 'dark'];
 
+  const openPaywall = () => {
+    onOpenPaywall?.();
+  };
+
   return (
-    <Screen scroll>
-      <View style={styles.pad}>
-        <AppText variant="title">Settings</AppText>
-        <AppText variant="muted">Store compliance: restore purchases, privacy links, Sign in with Apple parity.</AppText>
+    <View style={styles.wrap}>
+      <AppText variant="muted">
+        {user?.email ? `${bg.settings.signedIn} ${user.email}` : bg.settings.signedIn}
+      </AppText>
+      <Badge
+        label={`${bg.settings.plan}: ${planTier === 'premium' ? 'Premium ⭐' : 'Free'}`}
+        variant={planTier === 'premium' ? 'premium' : 'default'}
+      />
 
-        <AppText style={styles.section}>Appearance</AppText>
-        <View style={styles.row}>
-          {modes.map((m) => (
-            <Pressable
-              key={m}
-              onPress={() => setTheme(m)}
-              style={[
-                styles.chip,
-                { borderColor: palette.border, backgroundColor: theme === m ? palette.primary : palette.card },
-              ]}
-            >
-              <AppText style={{ color: theme === m ? palette.primaryContrast : palette.text }}>{m}</AppText>
-            </Pressable>
-          ))}
-        </View>
+      <Card style={styles.section}>
+        <AppText variant="subtitle">{bg.settings.preferences}</AppText>
+        <AppText variant="muted">{bg.settings.goals}: {goals.join(', ') || '—'}</AppText>
+        <AppText variant="muted">Диета: {dietTags.join(', ') || '—'}</AppText>
+        <AppText variant="muted">{bg.settings.allergens}: {allergens.join(', ') || '—'}</AppText>
+        {user ? (
+          <PrimaryButton
+            title={isSyncing ? bg.common.loading : prefsSynced ? '✓ Синхронизирано' : bg.settings.syncPrefs}
+            variant="ghost"
+            disabled={isSyncing || prefsSynced}
+            onPress={() => void syncNow().catch(() => undefined)}
+            style={{ marginTop: spacing.sm }}
+          />
+        ) : null}
+      </Card>
 
-        <PrimaryButton title="Manage subscription / Paywall" onPress={() => navigation.getParent()?.navigate('Paywall' as never)} />
-
-        <AppText style={styles.section}>Legal & privacy</AppText>
-        <PrimaryButton title="Privacy policy (placeholder)" variant="ghost" onPress={() => open('https://example.com/privacy')} />
-        <PrimaryButton title="Terms of use (placeholder)" variant="ghost" onPress={() => open('https://example.com/terms')} />
-
-        <AppText style={styles.section}>Compliance notes</AppText>
-        <AppText variant="muted">
-          • COPPA: do not knowingly collect personal data from children under 13 without verifiable parental consent.
-          {'\n'}• Health: avoid disease claims; show “informational only” nutrition disclaimer (see product doc).
-          {'\n'}• iOS: if Google Sign-In is offered alongside other third-party login, Apple Sign-In must be offered per
-          guideline 4.8.
-          {'\n'}• Subscriptions: expose “Restore purchases” (Paywall + here when billing ships).
-        </AppText>
+      <AppText variant="label" style={styles.sectionTitle}>{bg.settings.appearance}</AppText>
+      <View style={styles.row}>
+        {modes.map((m) => (
+          <Chip key={m} label={themeLabels[m]} selected={theme === m} onPress={() => setTheme(m)} />
+        ))}
       </View>
-    </Screen>
+
+      <PrimaryButton title={bg.settings.manageSub} icon="👑" onPress={openPaywall} />
+      <PrimaryButton
+        title={restoring ? bg.paywall.restoring : bg.settings.restore}
+        variant="ghost"
+        onPress={() => {
+          setRestoring(true);
+          void getBillingService()
+            .restorePurchases()
+            .then(() => getBillingService().getPlanTier())
+            .then(setPlanTier)
+            .finally(() => setRestoring(false));
+        }}
+      />
+
+      {user ? <PrimaryButton title={bg.settings.signOut} variant="ghost" onPress={() => void signOut()} /> : null}
+
+      <AppText variant="label" style={styles.sectionTitle}>{bg.settings.legal}</AppText>
+      <PrimaryButton title={bg.settings.privacy} variant="ghost" onPress={() => open(env.privacyUrl)} />
+      <PrimaryButton title={bg.settings.terms} variant="ghost" onPress={() => open(env.termsUrl)} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  pad: { padding: 16, gap: 10 },
-  section: { marginTop: 12, fontWeight: '700' },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
+  wrap: { gap: spacing.md },
+  section: { marginTop: spacing.sm },
+  sectionTitle: { marginTop: spacing.md },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
 });

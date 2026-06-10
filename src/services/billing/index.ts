@@ -1,11 +1,13 @@
-import { RevenueCatBillingAdapter } from './RevenueCatBillingAdapter.stub';
+import { RevenueCatBillingAdapter } from './RevenueCatBillingAdapter';
 import type { BillingPort } from './types';
 
-let singleton: BillingPort | null = null;
+let singleton: RevenueCatBillingAdapter | null = null;
 
-export function getBillingService(): BillingPort {
+export function getBillingService(): RevenueCatBillingAdapter {
   if (!singleton) {
     singleton = new RevenueCatBillingAdapter();
   }
   return singleton;
 }
+
+export type { BillingPort, PlanTier } from './types';

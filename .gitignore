@@ -39,3 +39,12 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# secrets
+.env
+
+# IDE
+.idea/
+
+# Supabase CLI temp
+supabase/.temp/

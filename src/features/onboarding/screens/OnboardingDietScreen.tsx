@@ -1,45 +1,82 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import React from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import type { RootStackParamList } from '@/app/navigation/types';
+import { bg } from '@/shared/i18n/strings';
+import { useOnboardingStore } from '@/shared/storage/onboardingStore';
+import { spacing } from '@/shared/theme/spacing';
+import { Chip } from '@/shared/ui/Chip';
+import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
+import { ProgressBar } from '@/shared/ui/ProgressBar';
 import { Screen } from '@/shared/ui/Screen';
 import { AppText } from '@/shared/ui/AppText';
-import { useAppTheme } from '@/shared/theme/ThemeProvider';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OnboardingDiet'>;
 
+const dietOptions = [
+  { id: 'vegetarian', label: 'Вегетарианско', icon: '🥬' },
+  { id: 'vegan', label: 'Веган', icon: '🌱' },
+  { id: 'keto', label: 'Кето', icon: '🥑' },
+  { id: 'gluten_free', label: 'Без глутен', icon: '🌾' },
+  { id: 'mediterranean', label: 'Средиземноморско', icon: '🫒' },
+] as const;
+
 export function OnboardingDietScreen({ navigation }: Props) {
-  const { palette } = useAppTheme();
-  const [allergens, setAllergens] = useState('');
+  const dietTags = useOnboardingStore((s) => s.dietTags);
+  const setDietTags = useOnboardingStore((s) => s.setDietTags);
+  const allergens = useOnboardingStore((s) => s.allergens);
+  const setAllergens = useOnboardingStore((s) => s.setAllergens);
+
+  const allergenText = allergens.join(', ');
+
+  function toggleDiet(id: string) {
+    setDietTags(dietTags.includes(id) ? dietTags.filter((x) => x !== id) : [...dietTags, id]);
+  }
 
   return (
     <Screen scroll>
       <View style={styles.pad}>
-        <AppText variant="title">Diet & allergens</AppText>
-        <AppText variant="muted">We avoid obvious conflicts; you remain responsible for medical allergies.</AppText>
-        <AppText style={styles.label}>Allergens / avoid list</AppText>
-        <TextInput
-          value={allergens}
-          onChangeText={setAllergens}
-          placeholder="e.g. peanuts, shellfish"
-          placeholderTextColor={palette.textMuted}
-          style={[styles.input, { color: palette.text, borderColor: palette.border, backgroundColor: palette.card }]}
+        <ProgressBar step={3} total={4} />
+        <AppText variant="caption">{bg.onboarding.step} 3/4</AppText>
+        <AppText variant="title">{bg.onboarding.dietTitle}</AppText>
+        <AppText variant="muted">{bg.onboarding.dietSub}</AppText>
+
+        <AppText variant="label">{bg.onboarding.dietChips}</AppText>
+        <View style={styles.chips}>
+          {dietOptions.map((d) => (
+            <Chip
+              key={d.id}
+              label={d.label}
+              icon={d.icon}
+              selected={dietTags.includes(d.id)}
+              onPress={() => toggleDiet(d.id)}
+            />
+          ))}
+        </View>
+
+        <Input
+          label={bg.onboarding.allergens}
+          value={allergenText}
+          onChangeText={(text) =>
+            setAllergens(
+              text
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean),
+            )
+          }
+          placeholder={bg.onboarding.allergensPlaceholder}
         />
-        <PrimaryButton title="Review" onPress={() => navigation.navigate('OnboardingDone')} />
+
+        <PrimaryButton title={bg.onboarding.review} onPress={() => navigation.navigate('OnboardingDone')} />
       </View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  pad: { padding: 24, gap: 10 },
-  label: { marginTop: 8, fontWeight: '600' },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 12,
-    minHeight: 48,
-  },
+  pad: { padding: spacing.xl, gap: spacing.md },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
 });

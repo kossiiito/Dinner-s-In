@@ -1,60 +1,59 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React from 'react';
+import { StyleSheet, View } from 'react-native';
 
 import type { RootStackParamList } from '@/app/navigation/types';
+import { bg } from '@/shared/i18n/strings';
+import { useOnboardingStore } from '@/shared/storage/onboardingStore';
+import { spacing } from '@/shared/theme/spacing';
+import { Chip } from '@/shared/ui/Chip';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
+import { ProgressBar } from '@/shared/ui/ProgressBar';
 import { Screen } from '@/shared/ui/Screen';
 import { AppText } from '@/shared/ui/AppText';
-import { useAppTheme } from '@/shared/theme/ThemeProvider';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OnboardingGoals'>;
 
-const goals = ['Save money', 'Eat healthier', 'Reduce food waste', 'Learn new cuisines'] as const;
+const goals = [
+  { id: 'save_money', label: 'Спестяване на пари', icon: '💰' },
+  { id: 'eat_healthier', label: 'По-здравословно', icon: '🥗' },
+  { id: 'reduce_waste', label: 'По-малко отпадъци', icon: '♻️' },
+  { id: 'new_cuisines', label: 'Нови кухни', icon: '🌍' },
+] as const;
 
 export function OnboardingGoalsScreen({ navigation }: Props) {
-  const { palette } = useAppTheme();
-  const [selected, setSelected] = useState<string[]>(['Save money']);
+  const selected = useOnboardingStore((s) => s.goals);
+  const setGoals = useOnboardingStore((s) => s.setGoals);
 
-  function toggle(g: string) {
-    setSelected((prev) => (prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g]));
+  function toggle(id: string) {
+    setGoals(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   }
 
   return (
     <Screen scroll>
       <View style={styles.pad}>
-        <AppText variant="title">Your goals</AppText>
-        <AppText variant="muted">Pick one or more — we tune suggestions accordingly.</AppText>
+        <ProgressBar step={2} total={4} />
+        <AppText variant="caption">{bg.onboarding.step} 2/4</AppText>
+        <AppText variant="title">{bg.onboarding.goalsTitle}</AppText>
+        <AppText variant="muted">{bg.onboarding.goalsSub}</AppText>
         <View style={styles.chips}>
-          {goals.map((g) => {
-            const on = selected.includes(g);
-            return (
-              <Pressable
-                key={g}
-                onPress={() => toggle(g)}
-                style={[
-                  styles.chip,
-                  { borderColor: palette.border, backgroundColor: on ? palette.primary : palette.card },
-                ]}
-              >
-                <AppText style={{ color: on ? palette.primaryContrast : palette.text }}>{g}</AppText>
-              </Pressable>
-            );
-          })}
+          {goals.map((g) => (
+            <Chip
+              key={g.id}
+              label={g.label}
+              icon={g.icon}
+              selected={selected.includes(g.id)}
+              onPress={() => toggle(g.id)}
+            />
+          ))}
         </View>
-        <PrimaryButton title="Next" onPress={() => navigation.navigate('OnboardingDiet')} />
+        <PrimaryButton title={bg.onboarding.next} onPress={() => navigation.navigate('OnboardingDiet')} />
       </View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  pad: { padding: 24, gap: 12 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginVertical: 12 },
-  chip: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
+  pad: { padding: spacing.xl, gap: spacing.md },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
 });

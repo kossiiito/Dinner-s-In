@@ -1,16 +1,59 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
+import * as Crypto from 'expo-crypto';
 
-async function fetchStubSuggestions(): Promise<{ id: string; title: string; reason: string }[]> {
-  await new Promise((r) => setTimeout(r, 400));
-  return [
-    { id: '1', title: 'Skillet shakshuka', reason: 'Uses eggs + canned tomatoes from typical pantry.' },
-    { id: '2', title: 'Yogurt bowl + fruit', reason: 'Fast breakfast; pair with pantry staples.' },
-  ];
-}
+import { getSupabase } from '@/shared/api/supabase';
 
-export function useSuggestionsQuery() {
-  return useQuery({
-    queryKey: ['suggestions', 'stub'],
-    queryFn: fetchStubSuggestions,
+export type RecipeIngredient = {
+  name: string;
+  amount: number;
+  unit: string;
+  from_pantry?: boolean;
+};
+
+export type MealRecipe = {
+  id?: string;
+  title: string;
+  minutes?: number;
+  ingredients: RecipeIngredient[];
+  steps: string[];
+  nutrition_disclaimer: string;
+  cached?: boolean;
+};
+
+type GenerateInput = {
+  ingredients: string[];
+  cravings?: string;
+  preferences?: Record<string, unknown>;
+};
+
+export function useGenerateSuggestion() {
+  return useMutation({
+    mutationFn: async (input: GenerateInput): Promise<MealRecipe> => {
+      const sb = getSupabase();
+      const idempotencyKey = Crypto.randomUUID();
+
+      const { data, error } = await sb.functions.invoke('ai-meal-proxy', {
+        body: {
+          ingredients: input.ingredients,
+          cravings: input.cravings ?? '',
+          preferences: input.preferences ?? {},
+        },
+        headers: { 'x-idempotency-key': idempotencyKey },
+      });
+
+      if (error) {
+        const message =
+          typeof error === 'object' && error !== null && 'message' in error
+            ? String((error as { message: string }).message)
+            : 'Failed to generate suggestion';
+        throw new Error(message);
+      }
+
+      if (data?.error) {
+        throw new Error(String(data.error));
+      }
+
+      return data as MealRecipe;
+    },
   });
 }
