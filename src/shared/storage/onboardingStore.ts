@@ -2,11 +2,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
+import {
+  DEFAULT_MEAL_PREFERENCES,
+  type MealPreferences,
+} from '@/features/preferences/mealPreferences';
+
 export type OnboardingPreferences = {
   goals: string[];
   dietTags: string[];
   allergens: string[];
   householdSize: number;
+  mealPreferences: MealPreferences;
 };
 
 type OnboardingState = OnboardingPreferences & {
@@ -16,8 +22,10 @@ type OnboardingState = OnboardingPreferences & {
   setDietTags: (tags: string[]) => void;
   setAllergens: (allergens: string[]) => void;
   setHouseholdSize: (size: number) => void;
+  setMealPreferences: (preferences: MealPreferences) => void;
   setCompleted: (v: boolean) => void;
   setPrefsSynced: (v: boolean) => void;
+  reset: () => void;
   getPreferencesPayload: () => OnboardingPreferences;
 };
 
@@ -26,6 +34,7 @@ const defaultPrefs: OnboardingPreferences = {
   dietTags: [],
   allergens: [],
   householdSize: 2,
+  mealPreferences: DEFAULT_MEAL_PREFERENCES,
 };
 
 export const useOnboardingStore = create<OnboardingState>()(
@@ -38,11 +47,13 @@ export const useOnboardingStore = create<OnboardingState>()(
       setDietTags: (dietTags) => set({ dietTags }),
       setAllergens: (allergens) => set({ allergens }),
       setHouseholdSize: (householdSize) => set({ householdSize }),
+      setMealPreferences: (mealPreferences) => set({ mealPreferences, prefsSynced: false }),
       setCompleted: (v) => set({ completed: v }),
       setPrefsSynced: (v) => set({ prefsSynced: v }),
+      reset: () => set({ ...defaultPrefs, completed: false, prefsSynced: false }),
       getPreferencesPayload: () => {
-        const { goals, dietTags, allergens, householdSize } = get();
-        return { goals, dietTags, allergens, householdSize };
+        const { goals, dietTags, allergens, householdSize, mealPreferences } = get();
+        return { goals, dietTags, allergens, householdSize, mealPreferences };
       },
     }),
     {

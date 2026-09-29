@@ -2,6 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 
 import { radius, spacing } from '@/shared/theme/spacing';
+import { typography } from '@/shared/theme/typography';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 
 import { AppText } from './AppText';
@@ -14,25 +15,40 @@ type Props = {
 };
 
 export function Chip({ label, selected, onPress, icon }: Props) {
-  const { palette } = useAppTheme();
+  const { palette, scheme } = useAppTheme();
   const active = Boolean(selected);
+  const isDark = scheme === 'dark';
 
   return (
     <Pressable
       onPress={onPress}
       disabled={!onPress}
+      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityState={{ selected: active, disabled: !onPress }}
       style={({ pressed }) => [
         styles.chip,
         {
-          backgroundColor: active ? palette.primary : palette.card,
-          borderColor: active ? palette.primary : palette.border,
-          opacity: pressed && onPress ? 0.85 : 1,
+          borderColor: active ? 'rgba(200, 98, 64, 0.4)' : palette.chipBorder,
+          backgroundColor: active
+            ? isDark
+              ? 'rgba(200, 98, 64, 0.25)'
+              : 'rgba(200, 98, 64, 0.15)'
+            : palette.cream,
+          borderWidth: active ? 2 : 1,
+          opacity: pressed && onPress ? 0.88 : 1,
           transform: [{ scale: pressed && onPress ? 0.97 : 1 }],
         },
       ]}
     >
-      <AppText style={{ color: active ? palette.primaryContrast : palette.text, fontSize: 14 }}>
-        {icon ? `${icon} ` : ''}{label}
+      <AppText
+        style={{
+          color: active ? palette.primary : palette.text,
+          ...typography.chip,
+          fontWeight: active ? '600' : '500',
+        }}
+      >
+        {icon ? `${icon} ` : ''}
+        {label}
       </AppText>
     </Pressable>
   );
@@ -43,6 +59,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm + 2,
     paddingHorizontal: spacing.md + 2,
     borderRadius: radius.pill,
-    borderWidth: 1,
+    minHeight: 44,
+    justifyContent: 'center',
   },
 });

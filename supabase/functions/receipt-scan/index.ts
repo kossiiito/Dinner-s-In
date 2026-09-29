@@ -1,0 +1,539 @@
+/**
+ * Supabase Edge Function: receipt / bill scan (OpenAI vision, server-side only).
+ *
+ * Quota (Europe/Sofia resets):
+ *   free:    3 scans/week (Mon–Sun), max 10/month
+ *   premium: 60/month
+ *
+ * Does NOT write pantry_items. Returns a preview JSON for client confirm-before-save.
+ * Does NOT persist the uploaded image (process in-memory only).
+ * Never claims exact expiry from the receipt — only category-based freshness windows.
+ */
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
+import { createClient } from 'jsr:@supabase/supabase-js@2';
+
+import { classifyNonCookingBeverage } from './nonCookingBeverages.ts';
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+};
+
+/** gpt-4o: stronger vision OCR than gpt-4o-mini, important for dense/small-print BG receipts; single call for extract + freshness. */
+const MODEL = 'gpt-4o';
+
+type PlanTier = 'free' | 'premium';
+
+const QUOTAS = {
+  free: { weekly: 3, monthly: 10 },
+  premium: { monthly: 60 },
+} as const;
+
+const CATEGORIES = [
+  'dairy',
+  'meat',
+  'produce',
+  'bakery',
+  'pantry_staple',
+  'frozen',
+  'beverage',
+  'other',
+] as const;
+
+type Category = (typeof CATEGORIES)[number];
+type ReminderType = 'use_soon' | 'forgotten_check' | 'none';
+
+type PreviewItem = {
+  name: string;
+  quantity: number | null;
+  unit: string | null;
+  category: Category;
+  estimated_days_fresh: number | null;
+  reminder_type: ReminderType;
+  reminder_days_from_purchase: number | null;
+  estimated_expires_at: string | null;
+  reminder_at: string | null;
+  skipped: boolean;
+  skip_reason: 'non_cooking_beverage' | null;
+};
+
+type PreviewResponse = {
+  store_name: string | null;
+  purchase_date: string | null;
+  disclaimer: string;
+  items: PreviewItem[];
+};
+
+/** Category defaults when the model omits freshness fields. */
+const CATEGORY_DEFAULTS: Record<
+  Category,
+  { daysFresh: number | null; reminderType: ReminderType; reminderDays: number | null }
+> = {
+  dairy: { daysFresh: 7, reminderType: 'use_soon', reminderDays: 5 },
+  meat: { daysFresh: 3, reminderType: 'use_soon', reminderDays: 2 },
+  produce: { daysFresh: 5, reminderType: 'use_soon', reminderDays: 3 },
+  bakery: { daysFresh: 3, reminderType: 'use_soon', reminderDays: 2 },
+  pantry_staple: { daysFresh: null, reminderType: 'forgotten_check', reminderDays: 21 },
+  frozen: { daysFresh: null, reminderType: 'forgotten_check', reminderDays: 30 },
+  beverage: { daysFresh: null, reminderType: 'forgotten_check', reminderDays: 28 },
+  other: { daysFresh: null, reminderType: 'none', reminderDays: null },
+};
+
+const DISCLAIMER =
+  'Freshness windows are category estimates only — not exact expiry dates from the receipt.';
+
+function addDaysIso(base: Date, days: number): string {
+  const d = new Date(base);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString();
+}
+
+function toDateOnly(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+function parsePurchaseDate(raw: unknown): Date {
+  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw)) {
+    const parsed = new Date(raw.slice(0, 10) + 'T12:00:00Z');
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return new Date();
+}
+
+async function resolvePlanTier(
+  admin: ReturnType<typeof createClient>,
+  userId: string,
+): Promise<PlanTier> {
+  const { data } = await admin
+    .from('subscriptions')
+    .select('status, expires_at')
+    .eq('user_id', userId)
+    .order('updated_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (!data) return 'free';
+  const active = data.status === 'active' || data.status === 'grace';
+  if (!active) return 'free';
+  if (data.expires_at && new Date(data.expires_at).getTime() < Date.now()) return 'free';
+  return 'premium';
+}
+
+async function countScans(
+  admin: ReturnType<typeof createClient>,
+  userId: string,
+  since: Date,
+): Promise<number> {
+  const { count, error } = await admin
+    .from('receipt_scans')
+    .select('*', { count: 'exact', head: true })
+    .eq('user_id', userId)
+    .gte('created_at', since.toISOString());
+
+  if (error) throw error;
+  return count ?? 0;
+}
+
+function sofiaOffsetMinutes(date: Date): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Europe/Sofia',
+    timeZoneName: 'shortOffset',
+  }).formatToParts(date);
+  const raw = parts.find((p) => p.type === 'timeZoneName')?.value ?? 'GMT+2';
+  const match = raw.match(/GMT([+-]\d+)(?::(\d+))?/);
+  if (!match) return 120;
+  const hours = parseInt(match[1], 10);
+  const minutes = match[2] ? parseInt(match[2], 10) : 0;
+  return hours * 60 + (hours < 0 ? -minutes : minutes);
+}
+
+function sofiaWeekStart(now: Date): Date {
+  const offsetMin = sofiaOffsetMinutes(now);
+  const sofiaShifted = new Date(now.getTime() + offsetMin * 60_000);
+  const dayOfWeek = sofiaShifted.getUTCDay();
+  const daysFromMonday = (dayOfWeek + 6) % 7;
+  const mondayShifted = Date.UTC(
+    sofiaShifted.getUTCFullYear(),
+    sofiaShifted.getUTCMonth(),
+    sofiaShifted.getUTCDate() - daysFromMonday,
+  );
+  return new Date(mondayShifted - offsetMin * 60_000);
+}
+
+function sofiaMonthStart(now: Date): Date {
+  const offsetMin = sofiaOffsetMinutes(now);
+  const sofiaShifted = new Date(now.getTime() + offsetMin * 60_000);
+  const monthStartShifted = Date.UTC(sofiaShifted.getUTCFullYear(), sofiaShifted.getUTCMonth(), 1);
+  return new Date(monthStartShifted - offsetMin * 60_000);
+}
+
+async function enforceQuota(
+  admin: ReturnType<typeof createClient>,
+  userId: string,
+  tier: PlanTier,
+): Promise<void> {
+  const now = new Date();
+  const monthStart = sofiaMonthStart(now);
+  const monthly = await countScans(admin, userId, monthStart);
+
+  if (tier === 'free') {
+    const weekStart = sofiaWeekStart(now);
+    const weekly = await countScans(admin, userId, weekStart);
+    const limits = QUOTAS.free;
+
+    if (weekly >= limits.weekly) {
+      throw new Response(
+        JSON.stringify({ error: 'weekly_quota_exceeded', tier, weekly, limit: limits.weekly }),
+        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+    if (monthly >= limits.monthly) {
+      throw new Response(
+        JSON.stringify({ error: 'monthly_quota_exceeded', tier, monthly, limit: limits.monthly }),
+        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
+    return;
+  }
+
+  const premiumLimit = QUOTAS.premium.monthly;
+  if (monthly >= premiumLimit) {
+    throw new Response(
+      JSON.stringify({ error: 'monthly_quota_exceeded', tier, monthly, limit: premiumLimit }),
+      { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+    );
+  }
+}
+
+function isCategory(v: unknown): v is Category {
+  return typeof v === 'string' && (CATEGORIES as readonly string[]).includes(v);
+}
+
+function isReminderType(v: unknown): v is ReminderType {
+  return v === 'use_soon' || v === 'forgotten_check' || v === 'none';
+}
+
+/**
+ * Safety net for BG Kaufland receipts: catches cases where the model still emits a
+ * quantity/weight/price fragment as if it were a product name (e.g. "2 * 1,78",
+ * "8,010 KG", a lone VAT marker letter, or a totals/payment line).
+ */
+const NON_ITEM_NAME_RE =
+  /^(\d+([.,]\d+)?\s*(kg|кг|g|гр|l|л|ml|мл|бр|pcs)?|\d+\s*[x×*]\s*\d+([.,]\d+)?|[бa]|eur|бгн|лв\.?|итого|обща\s*сума|сума|ресто|вноска|карта|в\s*брой|цена(\s*eur)?|total|price)$/i;
+
+function isLikelyNonItemName(name: string): boolean {
+  return NON_ITEM_NAME_RE.test(name.trim());
+}
+
+function normalizeItem(raw: unknown, purchaseDate: Date): PreviewItem | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const name = typeof r.name === 'string' ? r.name.trim() : '';
+  if (!name || isLikelyNonItemName(name)) return null;
+
+  const category: Category = isCategory(r.category) ? r.category : 'other';
+  const defaults = CATEGORY_DEFAULTS[category];
+
+  let estimatedDays =
+    typeof r.estimated_days_fresh === 'number' && Number.isFinite(r.estimated_days_fresh)
+      ? Math.max(0, Math.round(r.estimated_days_fresh))
+      : defaults.daysFresh;
+
+  let reminderType: ReminderType = isReminderType(r.reminder_type)
+    ? r.reminder_type
+    : defaults.reminderType;
+
+  let reminderDays =
+    typeof r.reminder_days_from_purchase === 'number' &&
+    Number.isFinite(r.reminder_days_from_purchase)
+      ? Math.max(0, Math.round(r.reminder_days_from_purchase))
+      : defaults.reminderDays;
+
+  // Long-shelf items should not fake a short "expiry".
+  if (reminderType === 'forgotten_check') {
+    estimatedDays = null;
+  }
+  if (reminderType === 'none') {
+    reminderDays = null;
+  }
+
+  const quantity =
+    typeof r.quantity === 'number' && Number.isFinite(r.quantity) ? r.quantity : null;
+  const unit = typeof r.unit === 'string' && r.unit.trim() ? r.unit.trim() : null;
+
+  const estimated_expires_at =
+    estimatedDays != null ? toDateOnly(new Date(addDaysIso(purchaseDate, estimatedDays))) : null;
+  const reminder_at =
+    reminderDays != null && reminderType !== 'none'
+      ? addDaysIso(purchaseDate, reminderDays)
+      : null;
+
+  const beverageSkip = classifyNonCookingBeverage(name, category);
+
+  return {
+    name,
+    quantity,
+    unit,
+    category,
+    estimated_days_fresh: estimatedDays,
+    reminder_type: reminderType,
+    reminder_days_from_purchase: reminderDays,
+    estimated_expires_at,
+    reminder_at,
+    skipped: beverageSkip.skipped,
+    skip_reason: beverageSkip.reason,
+  };
+}
+
+/**
+ * Kaufland receipts sometimes print the same product on separate lines (e.g. two
+ * "Диня кг" weight lines for two watermelons weighed separately). Combine those into
+ * one pantry item with a summed quantity instead of duplicating the entry.
+ */
+function mergeDuplicateItems(items: PreviewItem[]): PreviewItem[] {
+  const merged: PreviewItem[] = [];
+  const indexByKey = new Map<string, number>();
+
+  for (const item of items) {
+    const key = item.name.trim().toLowerCase();
+    const existingIndex = indexByKey.get(key);
+    const existing = existingIndex != null ? merged[existingIndex] : undefined;
+    const sameUnit = existing != null && (existing.unit ?? '').toLowerCase() === (item.unit ?? '').toLowerCase();
+
+    if (existing && sameUnit && existing.quantity != null && item.quantity != null) {
+      merged[existingIndex!] = {
+        ...existing,
+        quantity: Math.round((existing.quantity + item.quantity) * 1000) / 1000,
+      };
+      continue;
+    }
+
+    indexByKey.set(key, merged.length);
+    merged.push(item);
+  }
+
+  return merged;
+}
+
+function normalizePreview(json: unknown): PreviewResponse | null {
+  if (!json || typeof json !== 'object') return null;
+  const root = json as Record<string, unknown>;
+  if (!Array.isArray(root.items) || root.items.length === 0) return null;
+
+  const purchaseDate = parsePurchaseDate(root.purchase_date);
+  const items = mergeDuplicateItems(
+    root.items
+      .map((item) => normalizeItem(item, purchaseDate))
+      .filter((item): item is PreviewItem => item != null),
+  );
+
+  if (items.length === 0) return null;
+
+  return {
+    store_name: typeof root.store_name === 'string' ? root.store_name : null,
+    purchase_date: toDateOnly(purchaseDate),
+    disclaimer: DISCLAIMER,
+    items,
+  };
+}
+
+const SYSTEM_PROMPT = `You extract grocery line items from a store receipt. The input may be a photo of a paper receipt OR a digital/exported receipt (image or PDF) — for example a Bulgarian Kaufland self-checkout or app receipt.
+Respond with JSON only. Never invent printed expiry dates — assign category-based freshness estimates only.
+Normalize product names to short pantry-friendly English (e.g. "Organic Whole Milk 1L" → "Milk"), but never guess a different product than what is printed (see rules below).
+
+CRITICAL — Bulgarian Kaufland receipt layout:
+Each product usually has its name on one line, with quantity/weight details on the line directly below (or beside) it. Read these carefully:
+- A line shaped like "X,XXX KG" (comma decimal separator, e.g. "8,010 KG") is the WEIGHT of the product named directly above/beside it. Use it as quantity with unit "kg". It is NOT a separate product — never output it as its own item.
+- A line shaped like "N * X,XX" (e.g. "2 * 1,78", "5 * 0,45", "3 * 1,27") means quantity N at unit price X,XX, and belongs ONLY to the single product name line directly above it. Use quantity = N, unit = "pcs". The number after "*" is a unit price, NOT the quantity. It is NOT a separate product — never output it as its own item.
+- If a product name has no weight or "N * price" line under it, assume quantity = 1, unit = "pcs".
+- A single trailing letter after a price, such as "Б" or "А", is a Bulgarian VAT-rate marker, not a product — ignore it.
+- Skip entirely: store name/address/phone, "Кауфланд"/"Kaufland" header block, VAT/ЕИК/УНП/receipt-id numbers, date-time line, column headers like "Цена EUR", subtotal/total lines ("Обща сума", "Сума", "Наличен", "Ресто", "Карта", "В брой"), barcodes, and returnable container/bottle-deposit lines (e.g. "Кутия РЕТ").
+- Currency on these receipts is EUR.
+- If the exact same product name appears on more than one separate line (e.g. two "Диня кг" lines with two different weights), treat it as ONE pantry item and SUM the quantities — do not list duplicates.
+- Dates are printed as DD.MM.YYYY — convert to YYYY-MM-DD for purchase_date.
+
+CRITICAL — read Cyrillic product names literally; never substitute a different, visually-similar grocery item:
+- "Диня" ALWAYS means WATERMELON. Never read or translate it as eggplant ("патладжан") or any other vegetable, regardless of image quality.
+- Common terms for reference: "Домати" = tomatoes, "Краставици" = cucumbers, "Лимони" = lemons, "Ябълки" = apples, "Банани" = bananas, "Маслини" = olives, "Извара" = cottage cheese/quark, "Яйца" = eggs, "Сьомга" = salmon, "Пастърма" = cured meat, "Мляно месо" = ground meat, "Пиле"/"Пилешко" = chicken, "Чипс" = chips, "Бирени пръчици" = beer sticks (pretzel snack), "Краставички" = small cucumbers.
+- If text is blurry, small, or partially cut off, transcribe your best literal reading of what is actually printed. Do NOT guess a different, more "common" product just because it seems more likely — an unclear name is better than a wrong one.
+- Scan the ENTIRE receipt top to bottom; do not stop early or skip lines just because the list is long. A typical Kaufland receipt has 15-40 line items.
+
+JSON shape:
+{
+  "store_name": string|null,
+  "purchase_date": "YYYY-MM-DD"|null,
+  "items": [{
+    "name": string,
+    "quantity": number|null,
+    "unit": string|null,
+    "category": "dairy"|"meat"|"produce"|"bakery"|"pantry_staple"|"frozen"|"beverage"|"other",
+    "estimated_days_fresh": number|null,
+    "reminder_type": "use_soon"|"forgotten_check"|"none",
+    "reminder_days_from_purchase": number|null
+  }]
+}
+Rules:
+- dairy/meat/produce/bakery → reminder_type "use_soon", estimated_days_fresh set, remind before spoilage.
+- pantry_staple/frozen/beverage (shelf-stable) → estimated_days_fresh null, reminder_type "forgotten_check", remind in 2–4 weeks.
+- Skip fees, taxes, bags, bottle deposits, totals — these are not items.
+- Still extract water, soda, energy drinks, iced tea, bottled coffee drinks, beer, wine, spirits, cider, kombucha, sports drinks, tonic and mixers as items (usually category "beverage"). Do not omit them — a later filter flags them as skipped for the pantry. Do extract milk, cream, kefir, ayran, yogurt drinks, lemon juice and vinegar as normal cooking items.
+- If purchase_date not visible, use null.`;
+
+const USER_INSTRUCTION =
+  'Extract every grocery line item from this receipt (photo or digital/PDF export). Follow the quantity/weight-line and Cyrillic-name rules exactly.';
+
+function buildUserContent(fileBase64: string, mimeType: string): unknown[] {
+  if (mimeType === 'application/pdf') {
+    const dataUrl = `data:application/pdf;base64,${fileBase64}`;
+    return [
+      { type: 'text', text: USER_INSTRUCTION },
+      { type: 'file', file: { filename: 'receipt.pdf', file_data: dataUrl } },
+    ];
+  }
+
+  const safeMime = mimeType === 'image/png' || mimeType === 'image/webp' ? mimeType : 'image/jpeg';
+  const dataUrl = `data:${safeMime};base64,${fileBase64}`;
+  return [
+    { type: 'text', text: USER_INSTRUCTION },
+    { type: 'image_url', image_url: { url: dataUrl, detail: 'high' } },
+  ];
+}
+
+async function callOpenAIExtract(fileBase64: string, mimeType: string): Promise<PreviewResponse> {
+  const apiKey = Deno.env.get('OPENAI_API_KEY');
+  if (!apiKey) throw new Error('OPENAI_API_KEY not configured');
+
+  const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: MODEL,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        {
+          role: 'user',
+          content: buildUserContent(fileBase64, mimeType),
+        },
+      ],
+      temperature: 0.1,
+      max_tokens: 4000,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`OpenAI error: ${res.status} ${errText}`);
+  }
+
+  const payload = await res.json();
+  const content = payload?.choices?.[0]?.message?.content;
+  if (!content) throw new Error('Empty OpenAI response');
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    throw new Error('OpenAI returned non-JSON content');
+  }
+
+  const preview = normalizePreview(parsed);
+  if (!preview) throw new Error('Invalid receipt JSON from model');
+  return preview;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+
+  if (req.method !== 'POST') {
+    return new Response(JSON.stringify({ error: 'method_not_allowed' }), {
+      status: 405,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+
+  try {
+    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+
+    const authHeader = req.headers.get('Authorization');
+    if (!authHeader) {
+      return new Response(JSON.stringify({ error: 'unauthorized' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+    const { data: userData, error: userError } = await userClient.auth.getUser();
+    if (userError || !userData.user) {
+      return new Response(JSON.stringify({ error: 'unauthorized' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const userId = userData.user.id;
+    const admin = createClient(supabaseUrl, serviceRoleKey);
+
+    const body = await req.json();
+    const fileBase64 = typeof body.image_base64 === 'string' ? body.image_base64 : '';
+    const mimeType = typeof body.mime_type === 'string' ? body.mime_type : 'image/jpeg';
+    const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+
+    if (!fileBase64 || fileBase64.length < 100) {
+      return new Response(JSON.stringify({ error: 'file_required' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (!ALLOWED_MIME.includes(mimeType)) {
+      return new Response(JSON.stringify({ error: 'unsupported_file_type' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    // Soft size guard to control OpenAI cost / payload size (covers compressed images and small PDFs).
+    if (fileBase64.length > 12_000_000) {
+      return new Response(JSON.stringify({ error: 'file_too_large' }), {
+        status: 413,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const tier = await resolvePlanTier(admin, userId);
+    await enforceQuota(admin, userId, tier);
+
+    const preview = await callOpenAIExtract(fileBase64, mimeType);
+
+    const { error: meterError } = await admin.from('receipt_scans').insert({
+      user_id: userId,
+      item_count: preview.items.length,
+      plan_tier: tier,
+      cached: false,
+    });
+    if (meterError) throw meterError;
+
+    // Image is discarded here — never stored in DB.
+    return new Response(JSON.stringify(preview), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  } catch (err) {
+    if (err instanceof Response) return err;
+    const message = err instanceof Error ? err.message : 'internal_error';
+    return new Response(JSON.stringify({ error: message }), {
+      status: 500,
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    });
+  }
+});

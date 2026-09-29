@@ -9,6 +9,23 @@ export type FavoriteRecipe = MealRecipe & {
   recipeId: string;
 };
 
+type FavoriteRecipeRow = {
+  id: string;
+  recipe_id: string;
+  recipe_snapshot?: unknown;
+  recipes?: unknown;
+};
+
+function isRecipeSnapshot(value: unknown): value is MealRecipe {
+  if (!value || typeof value !== 'object') return false;
+  const recipe = value as Partial<MealRecipe>;
+  return (
+    typeof recipe.title === 'string' &&
+    Array.isArray(recipe.ingredients) &&
+    Array.isArray(recipe.steps)
+  );
+}
+
 export function useFavorites() {
   const { userId } = useAuthSession();
   const qc = useQueryClient();
@@ -21,22 +38,31 @@ export function useFavorites() {
       const sb = getSupabase();
       const { data, error } = await sb
         .from('favorites')
-        .select('id, recipe_id, recipes(id, title, body_json)')
+        .select('id, recipe_id, recipe_snapshot, recipes(id, title, body_json)')
         .eq('user_id', userId)
         .order('created_at', { ascending: false });
       if (error) throw error;
 
-      return (data ?? []).map((row) => {
-        const raw = row.recipes as unknown;
+      return ((data ?? []) as unknown as FavoriteRecipeRow[]).map((row) => {
+        const raw = row.recipes;
         const recipe = (Array.isArray(raw) ? raw[0] : raw) as
           | { id: string; title: string; body_json: MealRecipe }
           | null
           | undefined;
-        const body = recipe?.body_json ?? { title: 'Recipe', ingredients: [], steps: [], nutrition_disclaimer: '' };
+        // New rows use an immutable snapshot. The joined cached recipe remains
+        // a fallback for favorites created before recipe_snapshot existed.
+        const body = isRecipeSnapshot(row.recipe_snapshot)
+          ? row.recipe_snapshot
+          : recipe?.body_json ?? {
+              title: 'Recipe',
+              ingredients: [],
+              steps: [],
+              nutrition_disclaimer: '',
+            };
         return {
           ...body,
-          title: recipe?.title ?? body.title,
-          id: recipe?.id,
+          title: isRecipeSnapshot(row.recipe_snapshot) ? body.title : recipe?.title ?? body.title,
+          id: recipe?.id ?? row.recipe_id,
           recipeId: row.recipe_id,
           favoriteId: row.id,
         };
@@ -46,10 +72,14 @@ export function useFavorites() {
   });
 
   const addMutation = useMutation({
-    mutationFn: async (recipeId: string) => {
+    mutationFn: async ({ recipeId, recipe }: { recipeId: string; recipe?: MealRecipe }) => {
       if (!userId) throw new Error('Sign in required');
       const sb = getSupabase();
-      const { error } = await sb.from('favorites').insert({ user_id: userId, recipe_id: recipeId });
+      const { error } = await sb.from('favorites').insert({
+        user_id: userId,
+        recipe_id: recipeId,
+        ...(recipe ? { recipe_snapshot: recipe } : {}),
+      });
       if (error && !error.message.includes('duplicate')) throw error;
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey }),
@@ -72,7 +102,8 @@ export function useFavorites() {
     favorites: query.data ?? [],
     isLoading: query.isLoading,
     userId,
-    addFavorite: (recipeId: string) => addMutation.mutateAsync(recipeId),
+    addFavorite: (recipeId: string, recipe?: MealRecipe) =>
+      addMutation.mutateAsync({ recipeId, recipe }),
     removeFavorite: (recipeId: string) => removeMutation.mutateAsync(recipeId),
     isFavorite,
     isToggling: addMutation.isPending || removeMutation.isPending,

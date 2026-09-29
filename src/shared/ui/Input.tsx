@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, TextInput, TextInputProps, View } from 'react-native';
 
 import { radius, spacing } from '@/shared/theme/spacing';
+import { typography } from '@/shared/theme/typography';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 
 import { AppText } from './AppText';
@@ -23,14 +24,14 @@ export function Input({ label, error, style, ...rest }: Props) {
           styles.input,
           {
             color: palette.text,
-            borderColor: error ? palette.danger : palette.border,
-            backgroundColor: palette.card,
+            borderColor: error ? palette.danger : palette.chipBorder,
+            backgroundColor: palette.cream,
           },
           style,
         ]}
         {...rest}
       />
-      {error ? <AppText style={{ color: palette.danger, fontSize: 13 }}>{error}</AppText> : null}
+      {error ? <AppText variant="caption" style={{ color: palette.danger }}>{error}</AppText> : null}
     </View>
   );
 }
@@ -39,10 +40,10 @@ const styles = StyleSheet.create({
   wrap: { gap: spacing.sm },
   input: {
     borderWidth: 1,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
-    fontSize: 16,
+    ...typography.input,
     minHeight: 48,
   },
 });

@@ -3,24 +3,25 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { RootStackParamList } from '@/app/navigation/types';
+import { MealPreferencesSelector } from '@/features/preferences/components/MealPreferencesSelector';
 import { bg } from '@/shared/i18n/strings';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
 import { spacing } from '@/shared/theme/spacing';
+import { AppText } from '@/shared/ui/AppText';
 import { Chip } from '@/shared/ui/Chip';
 import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { ProgressBar } from '@/shared/ui/ProgressBar';
 import { Screen } from '@/shared/ui/Screen';
-import { AppText } from '@/shared/ui/AppText';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OnboardingDiet'>;
 
 const dietOptions = [
-  { id: 'vegetarian', label: 'Вегетарианско', icon: '🥬' },
-  { id: 'vegan', label: 'Веган', icon: '🌱' },
-  { id: 'keto', label: 'Кето', icon: '🥑' },
-  { id: 'gluten_free', label: 'Без глутен', icon: '🌾' },
-  { id: 'mediterranean', label: 'Средиземноморско', icon: '🫒' },
+  { id: 'vegetarian', label: 'Vegetarian', icon: '🥬' },
+  { id: 'vegan', label: 'Vegan', icon: '🌱' },
+  { id: 'keto', label: 'Keto', icon: '🥑' },
+  { id: 'gluten_free', label: 'Gluten-free', icon: '🌾' },
+  { id: 'mediterranean', label: 'Mediterranean', icon: '🫒' },
 ] as const;
 
 export function OnboardingDietScreen({ navigation }: Props) {
@@ -28,6 +29,8 @@ export function OnboardingDietScreen({ navigation }: Props) {
   const setDietTags = useOnboardingStore((s) => s.setDietTags);
   const allergens = useOnboardingStore((s) => s.allergens);
   const setAllergens = useOnboardingStore((s) => s.setAllergens);
+  const mealPreferences = useOnboardingStore((s) => s.mealPreferences);
+  const setMealPreferences = useOnboardingStore((s) => s.setMealPreferences);
 
   const allergenText = allergens.join(', ');
 
@@ -36,7 +39,7 @@ export function OnboardingDietScreen({ navigation }: Props) {
   }
 
   return (
-    <Screen scroll>
+    <Screen scroll padded edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.pad}>
         <ProgressBar step={3} total={4} />
         <AppText variant="caption">{bg.onboarding.step} 3/4</AppText>
@@ -56,6 +59,8 @@ export function OnboardingDietScreen({ navigation }: Props) {
           ))}
         </View>
 
+        <MealPreferencesSelector value={mealPreferences} onChange={setMealPreferences} />
+
         <Input
           label={bg.onboarding.allergens}
           value={allergenText}
@@ -70,13 +75,13 @@ export function OnboardingDietScreen({ navigation }: Props) {
           placeholder={bg.onboarding.allergensPlaceholder}
         />
 
-        <PrimaryButton title={bg.onboarding.review} onPress={() => navigation.navigate('OnboardingDone')} />
+        <PrimaryButton title={bg.onboarding.review} variant="brass" onPress={() => navigation.navigate('OnboardingDone')} />
       </View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  pad: { padding: spacing.xl, gap: spacing.md },
+  pad: { paddingVertical: spacing.xl, gap: spacing.md },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
 });

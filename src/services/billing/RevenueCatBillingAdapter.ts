@@ -1,42 +1,151 @@
-import { Platform } from 'react-native';
-import Purchases, { type CustomerInfo, type PurchasesOfferings, LOG_LEVEL } from 'react-native-purchases';
+import { Linking, Platform } from 'react-native';
 
 import { getRevenueCatApiKey } from '@/shared/api/env';
+import { isExpoGo } from '@/shared/platform/expoRuntime';
+
+import {
+  resolveSubscriptionDisplayPrices,
+  type SubscriptionDisplayPrices,
+} from '@/shared/billing/displayPricing';
 
 import type { BillingPort, PlanTier } from './types';
 
 const PREMIUM_ENTITLEMENT = 'premium';
 
+type PurchasesModule = typeof import('react-native-purchases');
+type CustomerInfo = import('react-native-purchases').CustomerInfo;
+type PurchasesOfferings = import('react-native-purchases').PurchasesOfferings;
+
+let purchasesMod: PurchasesModule | null = null;
+
+async function getPurchases(): Promise<PurchasesModule['default'] | null> {
+  if (isExpoGo()) return null;
+  if (!purchasesMod) {
+    purchasesMod = await import('react-native-purchases');
+  }
+  return purchasesMod.default;
+}
+
 export class RevenueCatBillingAdapter implements BillingPort {
   private configured = false;
+  private skippedExpoGo = false;
   private cachedTier: PlanTier = 'free';
   private offerings: PurchasesOfferings | null = null;
+  private tierListeners = new Set<() => void>();
+  private customerInfoListenerRegistered = false;
+
+  subscribeToTierChanges(listener: () => void): () => void {
+    this.tierListeners.add(listener);
+    return () => this.tierListeners.delete(listener);
+  }
+
+  private notifyTierListeners(): void {
+    for (const listener of this.tierListeners) listener();
+  }
 
   async configure(userId?: string): Promise<void> {
+    // Expo Go: avoid loading react-native-purchases (Browser Mode + Network spam).
+    if (isExpoGo()) {
+      if (!this.skippedExpoGo) {
+        this.skippedExpoGo = true;
+        if (__DEV__) {
+          console.info(
+            '[billing] Skipping RevenueCat in Expo Go. Use a development build for IAP.',
+          );
+        }
+      }
+      this.cachedTier = 'free';
+      return;
+    }
+
+    const Purchases = await getPurchases();
+    if (!Purchases) return;
+
     if (this.configured) {
-      if (userId) await Purchases.logIn(userId);
-      await this.refreshTier();
+      try {
+        this.registerCustomerInfoListener(Purchases);
+        if (userId) await Purchases.logIn(userId);
+        await this.refreshTier();
+      } catch (error) {
+        if (__DEV__) {
+          console.warn('[billing] RevenueCat refresh failed', error);
+        }
+        this.cachedTier = 'free';
+      }
       return;
     }
 
     const apiKey = getRevenueCatApiKey();
-    if (!apiKey) return;
+    if (!apiKey) {
+      if (__DEV__) {
+        console.warn(
+          '[billing] RevenueCat API key missing. Set EXPO_PUBLIC_REVENUECAT_API_KEY_ANDROID (goog_ or test_) or EXPO_PUBLIC_REVENUECAT_API_KEY_IOS (appl_ or test_) in .env, then restart Metro with -c.',
+        );
+      }
+      return;
+    }
 
-    if (__DEV__) Purchases.setLogLevel(LOG_LEVEL.DEBUG);
-    await Purchases.configure({ apiKey, appUserID: userId });
-    this.configured = true;
-    await this.refreshTier();
+    try {
+      if (__DEV__) {
+        const { LOG_LEVEL } = await import('react-native-purchases');
+        Purchases.setLogLevel(LOG_LEVEL.DEBUG);
+      }
+      await Purchases.configure({ apiKey, appUserID: userId });
+      this.configured = true;
+      this.registerCustomerInfoListener(Purchases);
+      await this.refreshTier();
+    } catch (error) {
+      this.configured = false;
+      this.cachedTier = 'free';
+      if (__DEV__) {
+        console.warn('[billing] RevenueCat configure failed; continuing as free', error);
+      }
+    }
   }
 
   async getOfferings(): Promise<PurchasesOfferings | null> {
     if (!this.configured) return null;
+    const Purchases = await getPurchases();
+    if (!Purchases) return null;
     if (!this.offerings) {
       this.offerings = await Purchases.getOfferings();
     }
     return this.offerings;
   }
 
+  async getSubscriptionPrices(): Promise<SubscriptionDisplayPrices | null> {
+    const offerings = await this.getOfferings();
+    const current = offerings?.current;
+    if (!current) return null;
+
+    const monthlyPkg =
+      current.monthly ?? current.availablePackages.find((p) => p.packageType === 'MONTHLY');
+    const yearlyPkg =
+      current.annual ?? current.availablePackages.find((p) => p.packageType === 'ANNUAL');
+
+    if (!monthlyPkg || !yearlyPkg) return null;
+
+    return resolveSubscriptionDisplayPrices(
+      {
+        price: monthlyPkg.product.price,
+        priceString: monthlyPkg.product.priceString,
+        currencyCode: monthlyPkg.product.currencyCode,
+      },
+      {
+        price: yearlyPkg.product.price,
+        priceString: yearlyPkg.product.priceString,
+        currencyCode: yearlyPkg.product.currencyCode,
+      },
+    );
+  }
+
   async purchasePackage(packageId: 'monthly' | 'yearly'): Promise<void> {
+    if (isExpoGo() || !this.configured) {
+      throw new Error(
+        'In-app purchases require a development build (not Expo Go). Run: npx expo run:android',
+      );
+    }
+
     const offerings = await this.getOfferings();
     const current = offerings?.current;
     if (!current) throw new Error('No subscription offerings available');
@@ -48,6 +157,11 @@ export class RevenueCatBillingAdapter implements BillingPort {
 
     if (!pkg) throw new Error(`No ${packageId} package configured in RevenueCat`);
 
+    const Purchases = await getPurchases();
+    if (!Purchases) {
+      throw new Error('Billing SDK unavailable');
+    }
+
     const { customerInfo } = await Purchases.purchasePackage(pkg);
     this.applyCustomerInfo(customerInfo);
   }
@@ -57,7 +171,15 @@ export class RevenueCatBillingAdapter implements BillingPort {
   }
 
   async restorePurchases(): Promise<void> {
-    if (!this.configured) throw new Error('Billing not configured');
+    if (isExpoGo() || !this.configured) {
+      throw new Error(
+        'Restore purchases requires a development build (not Expo Go). Run: npx expo run:android',
+      );
+    }
+    const Purchases = await getPurchases();
+    if (!Purchases) {
+      throw new Error('Billing SDK unavailable');
+    }
     const info = await Purchases.restorePurchases();
     this.applyCustomerInfo(info);
   }
@@ -67,17 +189,57 @@ export class RevenueCatBillingAdapter implements BillingPort {
     return this.cachedTier;
   }
 
+  /**
+   * The RevenueCat React Native SDK has no native "redeem code" sheet, so the
+   * best available path is to hand off to the platform store's own
+   * redemption page. The user completes redemption there, then should return
+   * and tap Restore purchases so RevenueCat picks up the new entitlement.
+   */
+  async redeemPromoCode(code: string): Promise<void> {
+    if (isExpoGo()) {
+      throw new Error('Redeeming codes requires a development or production build (not Expo Go).');
+    }
+
+    const trimmed = code.trim();
+    if (!trimmed) {
+      throw new Error('Enter a code first.');
+    }
+
+    const url =
+      Platform.OS === 'ios'
+        ? `https://apps.apple.com/redeem?ctx=offercodes&code=${encodeURIComponent(trimmed)}`
+        : `https://play.google.com/redeem?code=${encodeURIComponent(trimmed)}`;
+
+    const canOpen = await Linking.canOpenURL(url);
+    if (!canOpen) {
+      throw new Error(
+        `Could not open the ${Platform.OS === 'ios' ? 'App Store' : 'Play Store'} redemption page. Redeem the code from the store app instead.`,
+      );
+    }
+    await Linking.openURL(url);
+  }
+
   private applyCustomerInfo(info: CustomerInfo): void {
+    const previousTier = this.cachedTier;
     const entitlement = info.entitlements.active[PREMIUM_ENTITLEMENT];
     if (entitlement?.isActive) {
       this.cachedTier = 'premium';
-      return;
+    } else {
+      this.cachedTier = 'free';
     }
-    this.cachedTier = 'free';
+    if (previousTier !== this.cachedTier) this.notifyTierListeners();
+  }
+
+  private registerCustomerInfoListener(Purchases: PurchasesModule['default']): void {
+    if (this.customerInfoListenerRegistered) return;
+    Purchases.addCustomerInfoUpdateListener((info) => this.applyCustomerInfo(info));
+    this.customerInfoListenerRegistered = true;
   }
 
   private async refreshTier(): Promise<void> {
     if (!this.configured) return;
+    const Purchases = await getPurchases();
+    if (!Purchases) return;
     try {
       const info = await Purchases.getCustomerInfo();
       this.applyCustomerInfo(info);

@@ -1,0 +1,20 @@
+---
+description: Core MealBuddy architecture and implementation discipline
+alwaysApply: true
+---
+
+# MealBuddy Core
+
+- MealBuddy is a production-oriented food and cooking assistant for English-speaking markets, with the United States as the primary target.
+- Use Expo SDK 54, React Native 0.81, React 19, and strict TypeScript.
+- The app uses React Navigation 7 from `src/app/navigation`; never introduce Expo Router or a second navigation system.
+- Respect the existing boundaries: features in `src/features`, shared code in `src/shared`, providers and navigation in `src/app`.
+- Read the relevant screen, hook, types, state, API, and navigation definitions before editing.
+- Keep screens focused on composition and interaction. Put reusable UI in `src/shared/ui` or the owning feature, and business logic in hooks or services.
+- Make the smallest complete change. Do not refactor unrelated code, add speculative abstractions, or rewrite whole files for local changes.
+- Preserve existing behavior unless the request explicitly changes it. State uncertainty and verify assumptions from the repository.
+- Reuse installed dependencies and established patterns. Do not replace Supabase Auth, React Navigation, Zustand, React Query, or the theme system.
+- Use explicit types; avoid `any`, ignored errors, invented APIs, unsafe casts, and silent failures.
+- Provide useful loading, empty, error, and offline states where the workflow needs them.
+- Require clear confirmation for destructive user actions.
+- Never create commits or perform external deployments unless explicitly requested.

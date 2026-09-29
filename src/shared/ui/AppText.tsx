@@ -5,7 +5,7 @@ import { typography } from '@/shared/theme/typography';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 
 type Props = TextProps & {
-  variant?: 'title' | 'subtitle' | 'body' | 'muted' | 'label' | 'caption';
+  variant?: 'title' | 'subtitle' | 'body' | 'muted' | 'label' | 'cardTitle' | 'meta' | 'caption';
 };
 
 export function AppText({ variant = 'body', style, ...rest }: Props) {
@@ -17,6 +17,8 @@ export function AppText({ variant = 'body', style, ...rest }: Props) {
     body: { ...typography.body, color: palette.text },
     muted: { ...typography.body, color: palette.textMuted },
     label: { ...typography.label, color: palette.text },
+    cardTitle: { ...typography.cardTitle, color: palette.text },
+    meta: { ...typography.meta, color: palette.textMuted },
     caption: { ...typography.caption, color: palette.textMuted },
   }[variant];
 

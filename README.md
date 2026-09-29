@@ -1,4 +1,4 @@
-# Cooking Assistant — Monorepo App (Expo + Supabase)
+# MealBuddy — Monorepo App (Expo + Supabase)
 
 Cross-platform cooking assistant scaffold: **Expo SDK 54**, TypeScript, **React Navigation** (stack + tabs), **Zustand** (local/persisted), **TanStack React Query** (server hooks pattern), **Supabase** client stub, premium **dark/light** theme.
 

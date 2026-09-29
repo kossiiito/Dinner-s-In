@@ -1,7 +1,15 @@
 export const typography = {
   title: { fontSize: 26, fontWeight: '700' as const, lineHeight: 32 },
+  hero: { fontSize: 26, fontWeight: '700' as const, lineHeight: 34 },
   subtitle: { fontSize: 18, fontWeight: '600' as const, lineHeight: 24 },
   body: { fontSize: 16, fontWeight: '400' as const, lineHeight: 22 },
+  button: { fontSize: 16, fontWeight: '600' as const, lineHeight: 22 },
+  input: { fontSize: 16, fontWeight: '400' as const, lineHeight: 22 },
+  tab: { fontSize: 12, fontWeight: '600' as const, lineHeight: 16 },
+  chip: { fontSize: 14, fontWeight: '500' as const, lineHeight: 18 },
+  badge: { fontSize: 12, fontWeight: '600' as const, lineHeight: 16 },
+  cardTitle: { fontSize: 17, fontWeight: '600' as const, lineHeight: 23 },
+  meta: { fontSize: 14, fontWeight: '400' as const, lineHeight: 20 },
   caption: { fontSize: 13, fontWeight: '400' as const, lineHeight: 18 },
   label: { fontSize: 14, fontWeight: '600' as const, lineHeight: 18 },
 } as const;

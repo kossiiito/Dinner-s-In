@@ -1,22 +1,25 @@
+import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
-import { FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { MoreStackParamList } from '@/app/navigation/types';
 import { useShoppingList } from '@/features/shopping/hooks/useShoppingList';
 import { bg } from '@/shared/i18n/strings';
-import { spacing } from '@/shared/theme/spacing';
+import { radius, spacing } from '@/shared/theme/spacing';
+import { cardShadow } from '@/shared/theme/shadows';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
+import { AppText } from '@/shared/ui/AppText';
 import { Card } from '@/shared/ui/Card';
 import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
-import { AppText } from '@/shared/ui/AppText';
+import { ScreenHeader } from '@/shared/ui/ScreenHeader';
 
 type Props = NativeStackScreenProps<MoreStackParamList, 'Shopping'>;
 
 export function ShoppingScreen(_props: Props) {
-  const { palette } = useAppTheme();
+  const { palette, scheme } = useAppTheme();
   const { items, userId, addItem, toggleItem, removeItem, isAdding, isLoading } = useShoppingList();
   const [name, setName] = useState('');
 
@@ -26,55 +29,69 @@ export function ShoppingScreen(_props: Props) {
   };
 
   return (
-    <Screen>
-      <View style={styles.pad}>
-        <AppText variant="muted">{bg.shopping.subtitle}</AppText>
+    <Screen scroll padded edges={['top', 'left', 'right']}>
+      <ScreenHeader subtitle={bg.shopping.subtitle} showBack />
+
+      <View style={styles.content}>
         {!userId ? <AppText style={{ color: palette.danger }}>{bg.shopping.signIn}</AppText> : null}
 
-        <View style={styles.row}>
-          <View style={{ flex: 1 }}>
-            <Input
-              value={name}
-              onChangeText={setName}
-              placeholder={bg.shopping.placeholder}
-              onSubmitEditing={handleAdd}
+        <Card>
+          <View style={styles.row}>
+            <View style={{ flex: 1 }}>
+              <Input
+                value={name}
+                onChangeText={setName}
+                placeholder={bg.shopping.placeholder}
+                onSubmitEditing={handleAdd}
+              />
+            </View>
+            <PrimaryButton
+              title={bg.shopping.add}
+              variant="brass"
+              compact
+              onPress={handleAdd}
+              loading={isAdding}
+              disabled={!userId}
+              style={styles.addBtn}
             />
           </View>
-          <PrimaryButton
-            title={bg.shopping.add}
-            onPress={handleAdd}
-            loading={isAdding}
-            disabled={!userId}
-            style={styles.addBtn}
-          />
-        </View>
+        </Card>
 
         {isLoading ? <AppText variant="muted">{bg.common.loading}</AppText> : null}
 
         {items.length === 0 && !isLoading ? (
           <Card style={styles.empty}>
-            <AppText style={{ fontSize: 48, textAlign: 'center' }}>🛒</AppText>
-            <AppText variant="subtitle" style={{ textAlign: 'center' }}>{bg.shopping.empty}</AppText>
-            <AppText variant="muted" style={{ textAlign: 'center' }}>{bg.shopping.emptySub}</AppText>
+            <View style={[styles.emptyIcon, { backgroundColor: palette.primaryMuted }]}>
+              <AppText style={{ fontSize: 40 }}>🛒</AppText>
+            </View>
+            <AppText variant="subtitle" style={{ textAlign: 'center' }}>
+              {bg.shopping.empty}
+            </AppText>
+            <AppText variant="muted" style={{ textAlign: 'center' }}>
+              {bg.shopping.emptySub}
+            </AppText>
           </Card>
         ) : (
-          <FlatList
-            data={items}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={{ paddingBottom: 40 }}
-            renderItem={({ item }) => (
+          <View style={styles.list}>
+            {items.map((item) => (
               <Pressable
+                key={item.id}
                 onPress={() => void toggleItem(item.id, !item.checked)}
                 style={({ pressed }) => [
                   styles.item,
+                  cardShadow(scheme),
                   {
-                    borderColor: palette.border,
-                    backgroundColor: palette.card,
-                    opacity: pressed ? 0.9 : 1,
+                    backgroundColor: item.checked ? palette.cream : palette.card,
+                    borderColor: item.checked ? palette.primary : palette.border,
+                    opacity: pressed ? 0.92 : 1,
                   },
                 ]}
               >
-                <AppText style={{ fontSize: 20 }}>{item.checked ? '✅' : '⬜'}</AppText>
+                <Ionicons
+                  name={item.checked ? 'checkbox' : 'square-outline'}
+                  size={22}
+                  color={item.checked ? palette.primary : palette.textMuted}
+                />
                 <AppText
                   variant="label"
                   style={{
@@ -86,11 +103,11 @@ export function ShoppingScreen(_props: Props) {
                   {item.name}
                 </AppText>
                 <Pressable onPress={() => void removeItem(item.id)} hitSlop={12}>
-                  <AppText style={{ color: palette.danger }}>✕</AppText>
+                  <Ionicons name="close" size={18} color={palette.danger} />
                 </Pressable>
               </Pressable>
-            )}
-          />
+            ))}
+          </View>
         )}
       </View>
     </Screen>
@@ -98,17 +115,24 @@ export function ShoppingScreen(_props: Props) {
 }
 
 const styles = StyleSheet.create({
-  pad: { flex: 1, padding: spacing.lg, gap: spacing.sm },
+  content: { marginTop: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxxl },
   row: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
-  addBtn: { paddingHorizontal: spacing.md, marginTop: spacing.lg + 4 },
+  addBtn: { marginTop: spacing.lg + 4 },
+  empty: { alignItems: 'center', gap: spacing.md },
+  emptyIcon: {
+    width: 80,
+    height: 80,
+    borderRadius: radius.xl,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  list: { gap: spacing.sm },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
     padding: spacing.md,
-    borderRadius: 12,
+    borderRadius: radius.xl,
     borderWidth: 1,
-    marginTop: spacing.sm,
   },
-  empty: { marginTop: spacing.lg, alignItems: 'center', gap: spacing.sm },
 });

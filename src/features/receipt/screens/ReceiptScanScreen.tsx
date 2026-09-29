@@ -1,0 +1,542 @@
+import { Ionicons } from '@expo/vector-icons';
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import * as ImagePicker from 'expo-image-picker';
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  StyleSheet,
+  Switch,
+  TextInput,
+  View,
+} from 'react-native';
+
+import type { RootStackParamList } from '@/app/navigation/types';
+import { useGettingStartedStore } from '@/features/home/state/gettingStartedStore';
+import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
+import { usePantryStore, type PantryItem } from '@/features/pantry/state/pantryStore';
+import { useReceiptScan } from '@/features/receipt/hooks/useReceiptScan';
+import type { ReceiptEditableItem, ReminderType } from '@/features/receipt/types';
+import { compressReceiptImage } from '@/features/receipt/utils/compressImage';
+import { readPdfAsBase64 } from '@/features/receipt/utils/readDocumentFile';
+import { schedulePantryReminders } from '@/features/receipt/utils/scheduleReminders';
+import { getBillingService } from '@/services/billing';
+import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
+import { bg } from '@/shared/i18n/strings';
+import { isQuotaExceededError } from '@/shared/utils/quotaErrors';
+import { cardShadow } from '@/shared/theme/shadows';
+import { radius, spacing } from '@/shared/theme/spacing';
+import { typography } from '@/shared/theme/typography';
+import { useAppTheme } from '@/shared/theme/ThemeProvider';
+import { AppText } from '@/shared/ui/AppText';
+import { Badge } from '@/shared/ui/Badge';
+import { Card } from '@/shared/ui/Card';
+import { PrimaryButton } from '@/shared/ui/PrimaryButton';
+import { Screen } from '@/shared/ui/Screen';
+import { ScreenHeader } from '@/shared/ui/ScreenHeader';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'ReceiptScan'>;
+
+type Phase = 'pick' | 'scanning' | 'preview';
+
+const genLocalId = () => Math.random().toString(36).slice(2, 10);
+
+function freshnessLabel(item: ReceiptEditableItem): string {
+  if (item.reminder_type === 'forgotten_check') {
+    return bg.receipt.freshnessLongShelf;
+  }
+  if (item.estimated_days_fresh != null) {
+    return bg.receipt.freshnessEstimate.replace('{days}', String(item.estimated_days_fresh));
+  }
+  return bg.receipt.freshnessUnknown;
+}
+
+type PreviewItemCardProps = {
+  item: ReceiptEditableItem;
+  showSkipReason: boolean;
+  onUpdate: (localId: string, patch: Partial<ReceiptEditableItem>) => void;
+  onRemove: (localId: string) => void;
+};
+
+function PreviewItemCard({ item, showSkipReason, onUpdate, onRemove }: PreviewItemCardProps) {
+  const { palette, scheme } = useAppTheme();
+
+  return (
+    <View
+      style={[
+        styles.item,
+        cardShadow(scheme),
+        {
+          backgroundColor: palette.card,
+          borderColor: palette.border,
+          opacity: item.included ? 1 : 0.55,
+        },
+      ]}
+    >
+      <View style={styles.itemTop}>
+        <Switch
+          value={item.included}
+          onValueChange={(included) => onUpdate(item.localId, { included })}
+          trackColor={{ true: palette.primary, false: palette.border }}
+        />
+        <TextInput
+          value={item.name}
+          onChangeText={(name) => onUpdate(item.localId, { name })}
+          placeholder={bg.receipt.itemNamePlaceholder}
+          placeholderTextColor={palette.textMuted}
+          style={[
+            styles.nameInput,
+            { color: palette.text, borderColor: palette.border, backgroundColor: palette.cream },
+          ]}
+        />
+        <Pressable
+          onPress={() => onRemove(item.localId)}
+          hitSlop={10}
+          style={[styles.removeBtn, { backgroundColor: palette.cream }]}
+        >
+          <Ionicons name="trash-outline" size={18} color={palette.danger} />
+        </Pressable>
+      </View>
+
+      {showSkipReason ? (
+        <AppText variant="caption">{bg.receipt.skippedReason}</AppText>
+      ) : null}
+
+      <View style={styles.metaRow}>
+        <TextInput
+          value={item.quantity != null ? String(item.quantity) : ''}
+          onChangeText={(text) => {
+            const n = parseFloat(text.replace(',', '.'));
+            onUpdate(item.localId, {
+              quantity: text.trim() === '' || Number.isNaN(n) ? null : n,
+            });
+          }}
+          keyboardType="decimal-pad"
+          placeholder={bg.receipt.qtyPlaceholder}
+          placeholderTextColor={palette.textMuted}
+          style={[
+            styles.qtyInput,
+            { color: palette.text, borderColor: palette.border, backgroundColor: palette.cream },
+          ]}
+        />
+        <TextInput
+          value={item.unit ?? ''}
+          onChangeText={(unit) => onUpdate(item.localId, { unit: unit || null })}
+          placeholder={bg.receipt.unitPlaceholder}
+          placeholderTextColor={palette.textMuted}
+          style={[
+            styles.unitInput,
+            { color: palette.text, borderColor: palette.border, backgroundColor: palette.cream },
+          ]}
+        />
+        <Badge label={freshnessLabel(item)} variant="default" />
+      </View>
+    </View>
+  );
+}
+
+export function ReceiptScanScreen({ navigation }: Props) {
+  const { palette } = useAppTheme();
+  const addItem = usePantryStore((s) => s.addItem);
+  const { userId, syncNow } = usePantrySyncController();
+  const scanMutation = useReceiptScan();
+
+  const [phase, setPhase] = useState<Phase>('pick');
+  const [items, setItems] = useState<ReceiptEditableItem[]>([]);
+  const [purchaseDate, setPurchaseDate] = useState<string | null>(null);
+  const [storeName, setStoreName] = useState<string | null>(null);
+  const [disclaimer, setDisclaimer] = useState<string>(bg.receipt.disclaimer);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [planTier, setPlanTier] = useState('free');
+
+  React.useEffect(() => {
+    void getBillingService()
+      .getPlanTier()
+      .then(setPlanTier);
+  }, []);
+
+  const includedCount = useMemo(() => items.filter((i) => i.included).length, [items]);
+  const kitchenItems = useMemo(() => items.filter((i) => !i.skipped), [items]);
+  const skippedItems = useMemo(() => items.filter((i) => i.skipped), [items]);
+
+  const runScanFromPayload = useCallback(
+    async (loadPayload: () => Promise<{ base64: string; mimeType: string }>) => {
+      setError(null);
+      setPhase('scanning');
+      try {
+        const { base64, mimeType } = await loadPayload();
+        const preview = await scanMutation.mutateAsync({
+          imageBase64: base64,
+          mimeType,
+        });
+
+        setPurchaseDate(preview.purchase_date);
+        setStoreName(preview.store_name);
+        setDisclaimer(preview.disclaimer || bg.receipt.disclaimer);
+        setItems(
+          preview.items.map((item) => ({
+            ...item,
+            localId: genLocalId(),
+            skipped: item.skipped === true,
+            skip_reason: item.skipped ? (item.skip_reason ?? 'non_cooking_beverage') : null,
+            included: item.skipped !== true,
+          })),
+        );
+        setPhase('preview');
+        useGettingStartedStore.getState().markReceiptScanned();
+        // Fire-and-forget: the scanned preview is already on screen; the interstitial (if any) is just a bonus screen.
+        void recordFreemiumAction('receipt_scan');
+      } catch (err) {
+        const message = err instanceof Error ? err.message : bg.common.error;
+        setError(message);
+        setPhase('pick');
+        if (isQuotaExceededError(message)) {
+          navigation.navigate('Paywall');
+        }
+      }
+    },
+    [navigation, scanMutation],
+  );
+
+  const runScan = useCallback(
+    (uri: string) => runScanFromPayload(() => compressReceiptImage(uri)),
+    [runScanFromPayload],
+  );
+
+  const runScanPdf = useCallback(
+    (uri: string) => runScanFromPayload(() => readPdfAsBase64(uri)),
+    [runScanFromPayload],
+  );
+
+  const pickFromLibrary = useCallback(async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(bg.receipt.permissionTitle, bg.receipt.permissionPhotos);
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 1,
+      allowsEditing: false,
+    });
+    if (!result.canceled && result.assets[0]?.uri) {
+      await runScan(result.assets[0].uri);
+    }
+  }, [runScan]);
+
+  const takePhoto = useCallback(async () => {
+    const perm = await ImagePicker.requestCameraPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(bg.receipt.permissionTitle, bg.receipt.permissionCamera);
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      quality: 1,
+      allowsEditing: false,
+    });
+    if (!result.canceled && result.assets[0]?.uri) {
+      await runScan(result.assets[0].uri);
+    }
+  }, [runScan]);
+
+  const pickDocument = useCallback(async () => {
+    // Lazy/dynamic import: expo-document-picker may not exist as a native module in an
+    // older Dev Client build. A top-level static import would crash the whole app at
+    // boot ("[runtime not ready]"). A dynamic import only resolves the native module
+    // when the user actually taps this button, and a failure here rejects the promise
+    // instead of crashing, so we can show a friendly message and keep the app usable.
+    let documentPicker: typeof import('expo-document-picker');
+    try {
+      documentPicker = await import('expo-document-picker');
+    } catch {
+      Alert.alert(bg.receipt.documentPickerUnavailableTitle, bg.receipt.documentPickerUnavailableBody);
+      return;
+    }
+
+    try {
+      const result = await documentPicker.getDocumentAsync({
+        type: ['application/pdf', 'image/*'],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled || !result.assets[0]) return;
+
+      const asset = result.assets[0];
+      const mimeType = asset.mimeType ?? '';
+      if (mimeType === 'application/pdf') {
+        await runScanPdf(asset.uri);
+      } else if (mimeType.startsWith('image/')) {
+        await runScan(asset.uri);
+      } else {
+        Alert.alert(bg.receipt.unsupportedFileTitle, bg.receipt.unsupportedFileBody);
+      }
+    } catch {
+      Alert.alert(bg.receipt.documentPickerUnavailableTitle, bg.receipt.documentPickerUnavailableBody);
+    }
+  }, [runScan, runScanPdf]);
+
+  const updateItem = (localId: string, patch: Partial<ReceiptEditableItem>) => {
+    setItems((prev) => prev.map((i) => (i.localId === localId ? { ...i, ...patch } : i)));
+  };
+
+  const removeItem = (localId: string) => {
+    setItems((prev) => prev.filter((i) => i.localId !== localId));
+  };
+
+  const addManualItem = () => {
+    setItems((prev) => [
+      ...prev,
+      {
+        localId: genLocalId(),
+        name: '',
+        quantity: null,
+        unit: null,
+        category: 'other',
+        estimated_days_fresh: null,
+        reminder_type: 'none' as ReminderType,
+        reminder_days_from_purchase: null,
+        estimated_expires_at: null,
+        reminder_at: null,
+        skipped: false,
+        skip_reason: null,
+        included: true,
+      },
+    ]);
+  };
+
+  const handleAccept = async () => {
+    const selected = items.filter((i) => i.included && i.name.trim());
+    if (selected.length === 0) {
+      Alert.alert(bg.receipt.nothingSelected);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const purchasedAt = purchaseDate ?? new Date().toISOString().slice(0, 10);
+      const toAdd: Omit<PantryItem, 'id'>[] = selected.map((item) => ({
+        name: item.name.trim(),
+        quantity: item.quantity ?? undefined,
+        unit: item.unit ?? undefined,
+        purchasedAt,
+        estimatedExpiresAt: item.estimated_expires_at ?? undefined,
+        reminderAt: item.reminder_at ?? undefined,
+        reminderType: item.reminder_type === 'none' ? undefined : item.reminder_type,
+        category: item.category,
+        source: 'receipt',
+      }));
+
+      for (const entry of toAdd) {
+        addItem(entry);
+      }
+
+      // Re-read store so we schedule with generated ids.
+      const justAdded = usePantryStore
+        .getState()
+        .items.filter((i) =>
+          toAdd.some(
+            (t) =>
+              t.name.toLowerCase() === i.name.toLowerCase() &&
+              i.source === 'receipt' &&
+              i.purchasedAt === purchasedAt,
+          ),
+        );
+
+      if (userId) {
+        await syncNow().catch(() => undefined);
+      }
+
+      await schedulePantryReminders(justAdded).catch(() => 0);
+
+      Alert.alert(
+        bg.receipt.savedTitle,
+        bg.receipt.savedBody.replace('{count}', String(selected.length)),
+        [{ text: 'OK', onPress: () => navigation.goBack() }],
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Screen scroll padded edges={['top', 'left', 'right', 'bottom']}>
+      <ScreenHeader subtitle={bg.receipt.subtitle} showBack onBack={() => navigation.goBack()} />
+
+      <View style={styles.content}>
+        {planTier !== 'premium' ? (
+          <View style={styles.badgeRow}>
+            <Badge label={bg.receipt.freeQuotaBadge} variant="warning" />
+            <Badge label={bg.paywall.premium} variant="premium" />
+          </View>
+        ) : (
+          <Badge label={bg.receipt.premiumBadge} variant="premium" />
+        )}
+
+        {phase === 'pick' ? (
+          <Card>
+            <AppText variant="muted" style={{ marginBottom: spacing.md }}>
+              {bg.receipt.pickHint}
+            </AppText>
+            <View style={styles.pickRow}>
+              <PrimaryButton
+                title={bg.receipt.takePhoto}
+                variant="primary"
+                onPress={() => void takePhoto()}
+                style={{ flex: 1 }}
+              />
+              <PrimaryButton
+                title={bg.receipt.uploadPhoto}
+                variant="brass"
+                onPress={() => void pickFromLibrary()}
+                style={{ flex: 1 }}
+              />
+            </View>
+            <PrimaryButton
+              title={bg.receipt.uploadFile}
+              variant="ghost"
+              onPress={() => void pickDocument()}
+              style={{ marginTop: spacing.sm }}
+            />
+            {error ? (
+              <AppText style={{ color: palette.danger, marginTop: spacing.md }}>{error}</AppText>
+            ) : null}
+          </Card>
+        ) : null}
+
+        {phase === 'scanning' ? (
+          <Card style={styles.loadingCard}>
+            <ActivityIndicator color={palette.primary} size="large" />
+            <AppText variant="subtitle" style={{ textAlign: 'center' }}>
+              {bg.receipt.scanning}
+            </AppText>
+            <AppText variant="muted" style={{ textAlign: 'center' }}>
+              {bg.receipt.scanningSub}
+            </AppText>
+          </Card>
+        ) : null}
+
+        {phase === 'preview' ? (
+          <>
+            <Card>
+              <AppText variant="caption">{disclaimer}</AppText>
+              {storeName ? (
+                <AppText variant="muted" style={{ marginTop: spacing.xs }}>
+                  {bg.receipt.store}: {storeName}
+                </AppText>
+              ) : null}
+              {purchaseDate ? (
+                <AppText variant="muted">
+                  {bg.receipt.purchaseDate}: {purchaseDate}
+                </AppText>
+              ) : null}
+            </Card>
+
+            <View style={styles.list}>
+              {kitchenItems.map((item) => (
+                <PreviewItemCard
+                  key={item.localId}
+                  item={item}
+                  showSkipReason={false}
+                  onUpdate={updateItem}
+                  onRemove={removeItem}
+                />
+              ))}
+            </View>
+
+            {skippedItems.length > 0 ? (
+              <View style={styles.skippedSection}>
+                <AppText variant="subtitle">{bg.receipt.skippedSectionTitle}</AppText>
+                <AppText variant="muted">{bg.receipt.skippedSectionHint}</AppText>
+                <View style={styles.list}>
+                  {skippedItems.map((item) => (
+                    <PreviewItemCard
+                      key={item.localId}
+                      item={item}
+                      showSkipReason
+                      onUpdate={updateItem}
+                      onRemove={removeItem}
+                    />
+                  ))}
+                </View>
+              </View>
+            ) : null}
+
+            <PrimaryButton title={bg.receipt.addMissing} variant="ghost" onPress={addManualItem} />
+
+            <PrimaryButton
+              title={
+                saving
+                  ? bg.receipt.saving
+                  : bg.receipt.accept.replace('{count}', String(includedCount))
+              }
+              variant="primary"
+              loading={saving}
+              disabled={saving || includedCount === 0}
+              onPress={() => void handleAccept()}
+            />
+
+            <PrimaryButton
+              title={bg.receipt.rescan}
+              variant="ghost"
+              onPress={() => {
+                setItems([]);
+                setPhase('pick');
+              }}
+            />
+          </>
+        ) : null}
+      </View>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: { marginTop: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxxl },
+  badgeRow: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
+  pickRow: { flexDirection: 'row', gap: spacing.sm },
+  loadingCard: { alignItems: 'center', gap: spacing.md, paddingVertical: spacing.xl },
+  list: { gap: spacing.sm },
+  skippedSection: { gap: spacing.sm },
+  item: {
+    padding: spacing.md,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    gap: spacing.sm,
+  },
+  itemTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  nameInput: {
+    flex: 1,
+    ...typography.input,
+    borderWidth: 1,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    fontWeight: '600',
+  },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
+  qtyInput: {
+    width: 64,
+    ...typography.input,
+    borderWidth: 1,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  unitInput: {
+    width: 72,
+    ...typography.input,
+    borderWidth: 1,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  removeBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

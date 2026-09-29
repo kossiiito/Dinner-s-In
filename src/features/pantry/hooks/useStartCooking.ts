@@ -1,0 +1,105 @@
+import { useCallback, useState } from 'react';
+import { Alert } from 'react-native';
+
+import { useNutritionLogs } from '@/features/nutrition/hooks/useNutritionLogs';
+import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
+import { usePantryStore } from '@/features/pantry/state/pantryStore';
+import { planRecipeDeductions } from '@/features/pantry/utils/deductRecipeIngredients';
+import type { MealRecipe, RecipeIngredient } from '@/features/suggestions/hooks/useSuggestionsQuery';
+import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
+import { bg } from '@/shared/i18n/strings';
+
+/** Rough cooked-meal portion used to estimate macros from per-100g nutrition data. */
+const ESTIMATED_GRAMS_PER_SERVING = 350;
+
+export type CookRecipeContext = Pick<
+  MealRecipe,
+  'id' | 'title' | 'servings' | 'nutrition_per_100g'
+>;
+
+export function useStartCooking() {
+  const { updateItemAndSync, removeItemAndSync } = usePantrySyncController();
+  const { addFromFavorite, userId: nutritionUserId } = useNutritionLogs();
+  const [isDeducting, setIsDeducting] = useState(false);
+
+  const logMealNutrition = useCallback(
+    async (recipe: CookRecipeContext | undefined) => {
+      if (!nutritionUserId || !recipe?.nutrition_per_100g || !recipe.title) return false;
+      try {
+        await addFromFavorite({
+          recipeId: recipe.id,
+          label: recipe.title,
+          grams: ESTIMATED_GRAMS_PER_SERVING,
+          nutritionPer100g: recipe.nutrition_per_100g,
+        });
+        void recordFreemiumAction('nutrition_log');
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [addFromFavorite, nutritionUserId],
+  );
+
+  const applyDeductions = useCallback(
+    async (ingredients: RecipeIngredient[], recipe?: CookRecipeContext) => {
+      const pantryItems = usePantryStore.getState().items;
+      const { actions, skipped } = planRecipeDeductions(pantryItems, ingredients);
+
+      if (actions.length === 0) {
+        Alert.alert(bg.suggestions.startCookingTitle, bg.suggestions.startCookingNothing);
+        return;
+      }
+
+      for (const action of actions) {
+        if (action.action === 'remove') {
+          await removeItemAndSync(action.pantryItemId).catch(() => undefined);
+        } else {
+          await updateItemAndSync(action.pantryItemId, { quantity: action.newQuantity }).catch(
+            () => undefined,
+          );
+        }
+      }
+
+      const logged = await logMealNutrition(recipe);
+      const mealLoggedSuffix = logged ? `\n\n${bg.suggestions.mealLogged}` : '';
+
+      const deductedNames = actions.map((a) => a.name);
+      if (skipped.length > 0) {
+        Alert.alert(
+          bg.suggestions.startCookingTitle,
+          bg.suggestions.startCookingPartial.replace('{names}', skipped.join(', ')) +
+            mealLoggedSuffix,
+        );
+      } else {
+        Alert.alert(
+          bg.suggestions.startCookingTitle,
+          bg.suggestions.startCookingSuccess.replace('{count}', String(deductedNames.length)) +
+            mealLoggedSuffix,
+        );
+      }
+      void recordFreemiumAction('start_cooking');
+    },
+    [logMealNutrition, removeItemAndSync, updateItemAndSync],
+  );
+
+  const startCooking = useCallback(
+    (ingredients: RecipeIngredient[], recipe?: CookRecipeContext) => {
+      if (ingredients.length === 0) return;
+
+      Alert.alert(bg.suggestions.startCookingTitle, bg.suggestions.startCookingConfirm, [
+        { text: bg.pantry.cancel, style: 'cancel' },
+        {
+          text: bg.suggestions.startCooking,
+          onPress: () => {
+            setIsDeducting(true);
+            void applyDeductions(ingredients, recipe).finally(() => setIsDeducting(false));
+          },
+        },
+      ]);
+    },
+    [applyDeductions],
+  );
+
+  return { startCooking, isDeducting };
+}

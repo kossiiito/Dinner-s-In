@@ -3,33 +3,39 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import type { RootStackParamList } from '@/app/navigation/types';
+import { OnboardingHero } from '@/features/onboarding/components/OnboardingHero';
 import { bg } from '@/shared/i18n/strings';
 import { spacing } from '@/shared/theme/spacing';
-import { useAppTheme } from '@/shared/theme/ThemeProvider';
+import { AppText } from '@/shared/ui/AppText';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { ProgressBar } from '@/shared/ui/ProgressBar';
 import { Screen } from '@/shared/ui/Screen';
-import { AppText } from '@/shared/ui/AppText';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OnboardingWelcome'>;
 
 export function OnboardingWelcomeScreen({ navigation }: Props) {
-  const { palette } = useAppTheme();
-
   return (
-    <Screen scroll>
-      <View style={styles.pad}>
-        <ProgressBar step={1} total={4} />
-        <AppText variant="caption">{bg.onboarding.step} 1/4</AppText>
-        <View style={[styles.heroIcon, { backgroundColor: palette.primaryMuted }]}>
-          <AppText style={{ fontSize: 64 }}>🍳</AppText>
+    <Screen padded edges={['top', 'left', 'right', 'bottom']}>
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <ProgressBar step={1} total={4} />
+          <AppText variant="caption">{bg.onboarding.step} 1/4</AppText>
         </View>
-        <AppText variant="title">{bg.onboarding.welcomeTitle}</AppText>
-        <AppText variant="muted">{bg.onboarding.welcomeSub}</AppText>
+
+        <View style={styles.main}>
+          <OnboardingHero />
+          <AppText variant="title" style={styles.centered}>
+            {bg.onboarding.welcomeTitle}
+          </AppText>
+          <AppText variant="muted" style={styles.centered}>
+            {bg.onboarding.welcomeSub}
+          </AppText>
+        </View>
+
         <PrimaryButton
           title={bg.onboarding.continue}
+          variant="brass"
           onPress={() => navigation.navigate('OnboardingGoals')}
-          style={styles.btn}
         />
       </View>
     </Screen>
@@ -37,15 +43,17 @@ export function OnboardingWelcomeScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  pad: { padding: spacing.xl, gap: spacing.md, flex: 1, justifyContent: 'center' },
-  heroIcon: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    marginVertical: spacing.lg,
+  container: {
+    flex: 1,
+    paddingVertical: spacing.lg,
+    gap: spacing.lg,
   },
-  btn: { marginTop: spacing.lg },
+  header: { gap: spacing.sm },
+  main: {
+    flex: 1,
+    justifyContent: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.md,
+  },
+  centered: { textAlign: 'center' },
 });

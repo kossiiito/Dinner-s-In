@@ -2,40 +2,90 @@ import { DarkTheme as NavDark, DefaultTheme as NavLight, Theme } from '@react-na
 
 export type ColorScheme = 'light' | 'dark';
 
+// MealBuddy brand palette — terracotta primary, fresh-green success, muted
+// blue-grey secondary. Dark background uses Tailwind's slate-900/800 scale
+// (#0F172A / #1E293B) rather than a warm near-black: the surface/card and
+// text values in the spec are already slate-family hex codes, so slate-900
+// keeps the whole dark theme on one coherent cool-neutral scale instead of
+// mixing a warm-black background with cool-slate cards.
 export const palettes = {
   light: {
-    background: '#F4F6F8',
+    background: '#FAFAFA',
     card: '#FFFFFF',
-    text: '#141820',
-    textMuted: '#5A6270',
-    border: '#E2E6EC',
-    primary: '#1B7A5C',
+    surface: '#FFFFFF',
+    text: '#1E293B',
+    textMuted: '#64748B',
+    border: '#E5E7EB',
+    primary: '#C86240',
     primaryContrast: '#FFFFFF',
-    primaryMuted: '#E8F5F0',
-    accent: '#D4843A',
+    primaryMuted: '#F5E1D8',
+    accent: '#8EA4B5',
     danger: '#C62828',
-    success: '#2E7D4F',
-    heroGradientStart: '#1B7A5C',
-    heroGradientEnd: '#2A9D74',
+    success: '#6DB067',
+    heroGradientStart: '#A8502F',
+    heroGradientMid: '#C86240',
+    heroGradientEnd: '#E2916D',
+    cream: '#F5F1EC',
+    brassLight: '#E8A47D',
+    brassMid: '#D97757',
+    brassDark: '#A8502F',
+    brassText: '#7A3D22',
+    brassSubtleStart: '#F7DFCB',
+    brassSubtleMid: '#F0C7A8',
+    brassSubtleEnd: '#E5AC85',
+    chipIcon: '#8EA4B5',
+    chipBorder: 'rgba(142, 164, 181, 0.28)',
+    silverBadgeStart: '#FFFFFF',
+    silverBadgeMid: '#E8E8E8',
+    silverBadgeEnd: '#D0D0D0',
+    metallicStart: '#F5F5F5',
+    metallicEnd: '#C8C8C8',
+    heroShadow: '#C86240',
+    cardShadowOpacity: 0.06,
   },
   dark: {
-    background: '#0C0F14',
-    card: '#161B24',
-    text: '#F0F3F8',
-    textMuted: '#9AA3B2',
-    border: '#252D3A',
-    primary: '#3DD6A8',
-    primaryContrast: '#0A0E12',
-    primaryMuted: '#1A2E28',
-    accent: '#E8A55C',
+    background: '#0F172A',
+    card: '#1E293B',
+    surface: '#1E293B',
+    text: '#F8FAFC',
+    textMuted: '#94A3B8',
+    border: '#334155',
+    primary: '#D97757',
+    primaryContrast: '#0F172A',
+    primaryMuted: '#3D2A22',
+    accent: '#A9C0CE',
     danger: '#FF6B6B',
-    success: '#5FD49A',
-    heroGradientStart: '#1A4D3E',
-    heroGradientEnd: '#2A7A5E',
+    success: '#7BC275',
+    heroGradientStart: '#9A4A2C',
+    heroGradientMid: '#C86240',
+    heroGradientEnd: '#D97757',
+    cream: '#2A2422',
+    brassLight: '#E8A47D',
+    brassMid: '#D97757',
+    brassDark: '#A8502F',
+    brassText: '#F3C9B0',
+    brassSubtleStart: '#3D2A1E',
+    brassSubtleMid: '#4A3020',
+    brassSubtleEnd: '#5C3A26',
+    chipIcon: '#A9C0CE',
+    chipBorder: 'rgba(142, 164, 181, 0.22)',
+    silverBadgeStart: '#4A4A4A',
+    silverBadgeMid: '#3A3A3A',
+    silverBadgeEnd: '#2A2A2A',
+    metallicStart: '#4A4A4A',
+    metallicEnd: '#2A2A2A',
+    heroShadow: '#000000',
+    cardShadowOpacity: 0.35,
   },
 } as const;
 
 export type AppPalette = (typeof palettes)['light'];
+
+// The native splash background (app.json -> expo-splash-screen) is a fixed
+// terracotta in both light and dark mode, so it must not be read from the
+// active palette (dark.primary is a lighter tint). The JS splash reuses this
+// exact value so the native -> JS handoff shows no colour shift or flash.
+export const SPLASH_BACKGROUND = '#C86240';
 
 export function navigationTheme(scheme: ColorScheme): Theme {
   const p = palettes[scheme];

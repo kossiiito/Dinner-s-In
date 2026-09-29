@@ -1,16 +1,23 @@
+import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { MoreStackParamList } from '@/app/navigation/types';
 import { useFavorites } from '@/features/favorites/hooks/useFavorites';
+import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
+import { NutritionStats } from '@/features/suggestions/components/NutritionStats';
+import { RecipeImage } from '@/features/suggestions/components/RecipeImage';
 import { NUTRITION_DISCLAIMER } from '@/shared/constants/legal';
 import { bg } from '@/shared/i18n/strings';
-import { spacing } from '@/shared/theme/spacing';
+import { radius, spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
-import { Card } from '@/shared/ui/Card';
-import { Screen } from '@/shared/ui/Screen';
 import { AppText } from '@/shared/ui/AppText';
+import { Badge } from '@/shared/ui/Badge';
+import { Card } from '@/shared/ui/Card';
+import { PrimaryButton } from '@/shared/ui/PrimaryButton';
+import { Screen } from '@/shared/ui/Screen';
+import { ScreenHeader } from '@/shared/ui/ScreenHeader';
 import { Skeleton } from '@/shared/ui/Skeleton';
 
 type Props = NativeStackScreenProps<MoreStackParamList, 'Favorites'>;
@@ -18,12 +25,15 @@ type Props = NativeStackScreenProps<MoreStackParamList, 'Favorites'>;
 export function FavoritesScreen(_props: Props) {
   const { palette } = useAppTheme();
   const { favorites, userId, isLoading, removeFavorite } = useFavorites();
+  const { startCooking, isDeducting } = useStartCooking();
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [cookingId, setCookingId] = useState<string | null>(null);
 
   return (
-    <Screen scroll>
-      <View style={styles.pad}>
-        <AppText variant="muted">{bg.favorites.subtitle}</AppText>
+    <Screen scroll padded edges={['top', 'left', 'right']}>
+      <ScreenHeader subtitle={bg.favorites.subtitle} showBack />
+
+      <View style={styles.content}>
         {!userId ? <AppText style={{ color: palette.danger }}>{bg.favorites.signIn}</AppText> : null}
 
         {isLoading ? (
@@ -35,43 +45,114 @@ export function FavoritesScreen(_props: Props) {
 
         {!isLoading && favorites.length === 0 ? (
           <Card style={styles.empty}>
-            <AppText style={{ fontSize: 48, textAlign: 'center' }}>❤️</AppText>
-            <AppText variant="subtitle" style={{ textAlign: 'center' }}>{bg.favorites.empty}</AppText>
-            <AppText variant="muted" style={{ textAlign: 'center' }}>{bg.favorites.emptySub}</AppText>
+            <View style={[styles.emptyIcon, { backgroundColor: palette.primaryMuted }]}>
+              <AppText style={{ fontSize: 40 }}>❤️</AppText>
+            </View>
+            <AppText variant="subtitle" style={{ textAlign: 'center' }}>
+              {bg.favorites.empty}
+            </AppText>
+            <AppText variant="muted" style={{ textAlign: 'center' }}>
+              {bg.favorites.emptySub}
+            </AppText>
           </Card>
         ) : null}
 
         {favorites.map((recipe) => (
           <Card key={recipe.favoriteId}>
-            <Pressable onPress={() => setExpandedId(expandedId === recipe.favoriteId ? null : recipe.favoriteId)}>
-              <View style={styles.header}>
-                <AppText variant="subtitle" style={{ flex: 1 }}>{recipe.title}</AppText>
-                <Pressable onPress={() => void removeFavorite(recipe.recipeId)}>
-                  <AppText style={{ color: palette.danger }}>✕</AppText>
-                </Pressable>
-              </View>
+            <RecipeImage uri={recipe.image_url} />
+
+            <View style={styles.header}>
+              <AppText variant="subtitle" style={styles.title}>
+                {recipe.title}
+              </AppText>
+              <Pressable
+                onPress={() => void removeFavorite(recipe.recipeId)}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel={bg.suggestions.unfavorite}
+              >
+                <Ionicons name="heart-dislike-outline" size={22} color={palette.danger} />
+              </Pressable>
+            </View>
+            <View style={styles.badges}>
               {recipe.minutes != null ? (
-                <AppText variant="muted">⏱ {recipe.minutes} {bg.common.min}</AppText>
+                <Badge label={`⏱ ${recipe.minutes} ${bg.common.min}`} />
               ) : null}
+              {recipe.servings != null ? <Badge label={`🍽 ${recipe.servings}`} /> : null}
+            </View>
+
+            {recipe.nutrition_per_100g ? (
+              <NutritionStats nutrition={recipe.nutrition_per_100g} style={styles.section} />
+            ) : null}
+
+            <Pressable
+              onPress={() =>
+                setExpandedId(expandedId === recipe.favoriteId ? null : recipe.favoriteId)
+              }
+              style={[styles.expandControl, { borderColor: palette.border }]}
+              accessibilityRole="button"
+              accessibilityLabel={`${recipe.title}: ${
+                expandedId === recipe.favoriteId ? bg.suggestions.collapse : bg.suggestions.expand
+              }`}
+              accessibilityState={{ expanded: expandedId === recipe.favoriteId }}
+            >
+              <AppText style={{ color: palette.primary, fontWeight: '600' }}>
+                {expandedId === recipe.favoriteId ? bg.suggestions.collapse : bg.suggestions.expand}
+              </AppText>
+              <Ionicons
+                name={expandedId === recipe.favoriteId ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={palette.primary}
+              />
             </Pressable>
 
             {expandedId === recipe.favoriteId ? (
               <>
-                <AppText variant="label" style={styles.section}>{bg.suggestions.ingredients}</AppText>
+                <AppText variant="label" style={styles.section}>
+                  {bg.suggestions.ingredients}
+                </AppText>
                 {recipe.ingredients.map((ing, idx) => (
                   <AppText key={idx} variant="muted">
                     • {ing.amount} {ing.unit} {ing.name}
                   </AppText>
                 ))}
-                <AppText variant="label" style={styles.section}>{bg.suggestions.steps}</AppText>
+                <AppText variant="label" style={styles.section}>
+                  {bg.suggestions.steps}
+                </AppText>
                 {recipe.steps.map((step, idx) => (
-                  <AppText key={idx} variant="muted">{idx + 1}. {step}</AppText>
+                  <View key={idx} style={styles.step}>
+                    <View style={[styles.stepNum, { backgroundColor: palette.primary }]}>
+                      <AppText style={{ color: palette.primaryContrast, fontWeight: '700', fontSize: 13 }}>
+                        {idx + 1}
+                      </AppText>
+                    </View>
+                    <AppText variant="muted" style={{ flex: 1 }}>
+                      {step}
+                    </AppText>
+                  </View>
                 ))}
                 <AppText variant="caption" style={styles.disclaimer}>
                   {recipe.nutrition_disclaimer || NUTRITION_DISCLAIMER}
                 </AppText>
               </>
             ) : null}
+
+            <PrimaryButton
+              title={bg.suggestions.startCooking}
+              variant="primary"
+              loading={isDeducting && cookingId === recipe.favoriteId}
+              disabled={isDeducting}
+              onPress={() => {
+                setCookingId(recipe.favoriteId);
+                startCooking(recipe.ingredients, {
+                  id: recipe.id,
+                  title: recipe.title,
+                  servings: recipe.servings,
+                  nutrition_per_100g: recipe.nutrition_per_100g,
+                });
+              }}
+              style={{ marginTop: spacing.md }}
+            />
           </Card>
         ))}
       </View>
@@ -80,9 +161,35 @@ export function FavoritesScreen(_props: Props) {
 }
 
 const styles = StyleSheet.create({
-  pad: { padding: spacing.lg, gap: spacing.md },
-  empty: { alignItems: 'center', gap: spacing.sm },
-  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  content: { marginTop: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl },
+  empty: { alignItems: 'center', gap: spacing.md },
+  emptyIcon: {
+    width: 80,
+    height: 80,
+    borderRadius: radius.xl,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
+  title: { flex: 1 },
+  expandControl: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 48,
+    marginTop: spacing.md,
+    paddingVertical: spacing.sm,
+    borderTopWidth: 1,
+  },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   section: { marginTop: spacing.md },
-  disclaimer: { marginTop: spacing.md },
+  step: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm, alignItems: 'flex-start' },
+  stepNum: {
+    width: 24,
+    height: 24,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  disclaimer: { marginTop: spacing.md, lineHeight: 18 },
 });

@@ -1,35 +1,40 @@
 {
   "expo": {
-    "name": "Cooking Assistant",
+    "name": "MealBuddy",
     "slug": "cooking-assistant",
     "scheme": "cookingassistant",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
+    "androidStatusBar": {
+      "backgroundColor": "#C86240"
+    },
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#1a1a2e"
-    },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.yourcompany.cookingassistant",
+      "bundleIdentifier": "com.mealbuddy.app",
       "buildNumber": "1",
       "infoPlist": {
-        "NSUserTrackingUsageDescription": "Used to deliver relevant ads on the free plan."
+        "NSUserTrackingUsageDescription": "Used to deliver relevant ads on the free plan.",
+        "NSCameraUsageDescription": "Photograph store receipts to add items to your pantry.",
+        "NSPhotoLibraryUsageDescription": "Upload a store receipt photo to add items to your pantry.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
-      "package": "com.yourcompany.cookingassistant",
-      "versionCode": 1,
+      "package": "com.mealbuddy.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#1a1a2e"
+        "backgroundColor": "#C86240"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -38,12 +43,60 @@
       "expo-secure-store",
       "expo-web-browser",
       [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#C86240",
+          "ios": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#C86240",
+            "resizeMode": "contain",
+            "dark": {
+              "image": "./assets/splash-icon.png",
+              "backgroundColor": "#C86240",
+              "resizeMode": "contain"
+            }
+          },
+          "android": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#C86240",
+            "resizeMode": "contain",
+            "imageWidth": 200,
+            "dark": {
+              "image": "./assets/splash-icon.png",
+              "backgroundColor": "#C86240",
+              "resizeMode": "contain",
+              "imageWidth": 200
+            }
+          }
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow photo library access to upload store receipts.",
+          "cameraPermission": "Allow camera access to photograph store receipts."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#C86240"
+        }
+      ],
+      [
         "react-native-google-mobile-ads",
         {
           "androidAppId": "ca-app-pub-3940256099942544~3347511713",
           "iosAppId": "ca-app-pub-3940256099942544~1458002511"
         }
-      ]
-    ]
+      ],
+      "expo-font",
+      "@sentry/react-native"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "9d9d184c-868f-4fb2-80ca-d04c1e43ae6f"
+      }
+    }
   }
 }

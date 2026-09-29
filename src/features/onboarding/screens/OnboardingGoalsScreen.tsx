@@ -6,19 +6,19 @@ import type { RootStackParamList } from '@/app/navigation/types';
 import { bg } from '@/shared/i18n/strings';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
 import { spacing } from '@/shared/theme/spacing';
+import { AppText } from '@/shared/ui/AppText';
 import { Chip } from '@/shared/ui/Chip';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { ProgressBar } from '@/shared/ui/ProgressBar';
 import { Screen } from '@/shared/ui/Screen';
-import { AppText } from '@/shared/ui/AppText';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OnboardingGoals'>;
 
 const goals = [
-  { id: 'save_money', label: 'Спестяване на пари', icon: '💰' },
-  { id: 'eat_healthier', label: 'По-здравословно', icon: '🥗' },
-  { id: 'reduce_waste', label: 'По-малко отпадъци', icon: '♻️' },
-  { id: 'new_cuisines', label: 'Нови кухни', icon: '🌍' },
+  { id: 'save_money', label: 'Save money', icon: '💰' },
+  { id: 'eat_healthier', label: 'Eat healthier', icon: '🥗' },
+  { id: 'reduce_waste', label: 'Reduce waste', icon: '♻️' },
+  { id: 'new_cuisines', label: 'Try new cuisines', icon: '🌍' },
 ] as const;
 
 export function OnboardingGoalsScreen({ navigation }: Props) {
@@ -30,7 +30,7 @@ export function OnboardingGoalsScreen({ navigation }: Props) {
   }
 
   return (
-    <Screen scroll>
+    <Screen scroll padded edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.pad}>
         <ProgressBar step={2} total={4} />
         <AppText variant="caption">{bg.onboarding.step} 2/4</AppText>
@@ -47,13 +47,13 @@ export function OnboardingGoalsScreen({ navigation }: Props) {
             />
           ))}
         </View>
-        <PrimaryButton title={bg.onboarding.next} onPress={() => navigation.navigate('OnboardingDiet')} />
+        <PrimaryButton title={bg.onboarding.next} variant="brass" onPress={() => navigation.navigate('OnboardingDiet')} />
       </View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  pad: { padding: spacing.xl, gap: spacing.md },
+  pad: { paddingVertical: spacing.xl, gap: spacing.md },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
 });

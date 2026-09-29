@@ -1,17 +1,31 @@
 import React from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, ViewStyle } from 'react-native';
+import {
+  ActivityIndicator,
+  Image,
+  ImageSourcePropType,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  ViewStyle,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 
 import { radius, spacing } from '@/shared/theme/spacing';
+import { typography } from '@/shared/theme/typography';
 import { useAppTheme } from '../theme/ThemeProvider';
 
 type Props = {
   title: string;
   onPress: () => void;
-  variant?: 'primary' | 'ghost' | 'accent';
+  variant?: 'primary' | 'ghost' | 'accent' | 'brass';
   style?: ViewStyle;
   loading?: boolean;
   disabled?: boolean;
   icon?: string;
+  iconName?: React.ComponentProps<typeof Ionicons>['name'];
+  iconImageSource?: ImageSourcePropType;
+  compact?: boolean;
 };
 
 export function PrimaryButton({
@@ -22,36 +36,62 @@ export function PrimaryButton({
   loading,
   disabled,
   icon,
+  iconName,
+  iconImageSource,
+  compact,
 }: Props) {
   const { palette } = useAppTheme();
   const isPrimary = variant === 'primary';
-  const isAccent = variant === 'accent';
-  const bg = isPrimary ? palette.primary : isAccent ? palette.accent : 'transparent';
-  const border = isPrimary || isAccent ? bg : palette.border;
-  const textColor = isPrimary || isAccent ? palette.primaryContrast : palette.text;
+  const isAccent = variant === 'accent' || variant === 'brass';
+  const isGhost = variant === 'ghost';
+
+  const bg = isPrimary
+    ? palette.primary
+    : isAccent
+      ? palette.brassMid
+      : palette.cream;
+  const border = isGhost ? palette.chipBorder : isPrimary ? palette.primary : palette.brassMid;
+  const textColor = isGhost ? palette.text : '#FFFFFF';
 
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled || loading}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: Boolean(disabled || loading), busy: Boolean(loading) }}
+      accessibilityLabel={title}
       style={({ pressed }) => [
         styles.base,
+        styles.pill,
+        compact ? styles.compact : null,
         {
           backgroundColor: bg,
           borderColor: border,
           opacity: disabled ? 0.5 : pressed ? 0.88 : 1,
           transform: [{ scale: pressed && !disabled ? 0.98 : 1 }],
         },
-        !isPrimary && !isAccent && styles.ghostBorder,
+        isGhost && styles.ghostBorder,
         style,
       ]}
     >
       {loading ? (
         <ActivityIndicator color={textColor} />
       ) : (
-        <Text style={[styles.label, { color: textColor }]}>
-          {icon ? `${icon} ` : ''}{title}
-        </Text>
+        <View style={styles.labelRow}>
+          {iconImageSource ? (
+            <Image
+              source={iconImageSource}
+              style={styles.iconImage}
+              resizeMode="contain"
+            />
+          ) : iconName ? (
+            <Ionicons name={iconName} size={18} color={textColor} />
+          ) : null}
+          <Text style={[styles.label, { color: textColor }]}>
+            {icon ? `${icon} ` : ''}
+            {title}
+          </Text>
+        </View>
       )}
     </Pressable>
   );
@@ -61,11 +101,27 @@ const styles = StyleSheet.create({
   base: {
     paddingVertical: spacing.md + 2,
     paddingHorizontal: spacing.lg + 2,
-    borderRadius: radius.md,
     alignItems: 'center',
     minHeight: 48,
     justifyContent: 'center',
   },
+  pill: {
+    borderRadius: radius.pill,
+  },
+  compact: {
+    minHeight: 44,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
   ghostBorder: { borderWidth: 1 },
-  label: { fontSize: 16, fontWeight: '600' },
+  label: typography.button,
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  iconImage: {
+    width: 20,
+    height: 25,
+  },
 });
