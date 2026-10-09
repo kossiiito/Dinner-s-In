@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  Platform,
   Pressable,
   StyleSheet,
   Switch,
@@ -16,7 +17,13 @@ import type { RootStackParamList } from '@/app/navigation/types';
 import { useGettingStartedStore } from '@/features/home/state/gettingStartedStore';
 import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
 import { usePantryStore, type PantryItem } from '@/features/pantry/state/pantryStore';
+import { ScanDropzone } from '@/features/receipt/components/ScanDropzone';
+import { ScanPrivacyNote, ScanTips } from '@/features/receipt/components/ScanTips';
+import { UploadActions } from '@/features/receipt/components/UploadActions';
+import { UsageQuotaBanner } from '@/features/receipt/components/UsageQuotaBanner';
+import { receiptQuotaQueryKey, useReceiptQuota } from '@/features/receipt/hooks/useReceiptQuota';
 import { useReceiptScan } from '@/features/receipt/hooks/useReceiptScan';
+import { presentReceiptQuota, type ReceiptPlanTier } from '@/features/receipt/utils/receiptQuota';
 import type { ReceiptEditableItem, ReminderType } from '@/features/receipt/types';
 import { compressReceiptImage } from '@/features/receipt/utils/compressImage';
 import { readPdfAsBase64 } from '@/features/receipt/utils/readDocumentFile';
@@ -24,6 +31,7 @@ import { schedulePantryReminders } from '@/features/receipt/utils/scheduleRemind
 import { getBillingService } from '@/services/billing';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { bg } from '@/shared/i18n/strings';
+import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { isQuotaExceededError } from '@/shared/utils/quotaErrors';
 import { cardShadow } from '@/shared/theme/shadows';
 import { radius, spacing } from '@/shared/theme/spacing';
@@ -34,7 +42,6 @@ import { Badge } from '@/shared/ui/Badge';
 import { Card } from '@/shared/ui/Card';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
-import { ScreenHeader } from '@/shared/ui/ScreenHeader';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ReceiptScan'>;
 
@@ -58,6 +65,31 @@ type PreviewItemCardProps = {
   onUpdate: (localId: string, patch: Partial<ReceiptEditableItem>) => void;
   onRemove: (localId: string) => void;
 };
+
+function ScanTopBar({ title, pill, onBack }: { title: string; pill: string; onBack: () => void }) {
+  const { palette } = useAppTheme();
+
+  return (
+    <View style={styles.topBar}>
+      <Pressable
+        onPress={onBack}
+        accessibilityRole="button"
+        accessibilityLabel="Go back"
+        style={({ pressed }) => [styles.backBtn, { opacity: pressed ? 0.7 : 1 }]}
+      >
+        <Ionicons name="chevron-back" size={24} color={palette.text} />
+      </Pressable>
+      <AppText variant="subtitle" numberOfLines={1} style={styles.topTitle}>
+        {title}
+      </AppText>
+      <View style={[styles.planPill, { backgroundColor: palette.cream, borderColor: palette.border }]}>
+        <AppText variant="caption" numberOfLines={1} style={styles.planPillText}>
+          {pill}
+        </AppText>
+      </View>
+    </View>
+  );
+}
 
 function PreviewItemCard({ item, showSkipReason, onUpdate, onRemove }: PreviewItemCardProps) {
   const { palette, scheme } = useAppTheme();
@@ -140,6 +172,8 @@ export function ReceiptScanScreen({ navigation }: Props) {
   const { palette } = useAppTheme();
   const addItem = usePantryStore((s) => s.addItem);
   const { userId, syncNow } = usePantrySyncController();
+  const queryClient = useQueryClient();
+  const quotaQuery = useReceiptQuota(userId);
   const scanMutation = useReceiptScan();
 
   const [phase, setPhase] = useState<Phase>('pick');
@@ -185,6 +219,7 @@ export function ReceiptScanScreen({ navigation }: Props) {
           })),
         );
         setPhase('preview');
+        void queryClient.invalidateQueries({ queryKey: receiptQuotaQueryKey(userId) });
         useGettingStartedStore.getState().markReceiptScanned();
         // Fire-and-forget: the scanned preview is already on screen; the interstitial (if any) is just a bonus screen.
         void recordFreemiumAction('receipt_scan');
@@ -197,7 +232,7 @@ export function ReceiptScanScreen({ navigation }: Props) {
         }
       }
     },
-    [navigation, scanMutation],
+    [navigation, queryClient, scanMutation, userId],
   );
 
   const runScan = useCallback(
@@ -213,7 +248,7 @@ export function ReceiptScanScreen({ navigation }: Props) {
   const pickFromLibrary = useCallback(async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert(bg.receipt.permissionTitle, bg.receipt.permissionPhotos);
+      showAppDialog({ title: bg.receipt.permissionTitle, message: bg.receipt.permissionPhotos });
       return;
     }
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -229,7 +264,7 @@ export function ReceiptScanScreen({ navigation }: Props) {
   const takePhoto = useCallback(async () => {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert(bg.receipt.permissionTitle, bg.receipt.permissionCamera);
+      showAppDialog({ title: bg.receipt.permissionTitle, message: bg.receipt.permissionCamera });
       return;
     }
     const result = await ImagePicker.launchCameraAsync({
@@ -251,7 +286,10 @@ export function ReceiptScanScreen({ navigation }: Props) {
     try {
       documentPicker = await import('expo-document-picker');
     } catch {
-      Alert.alert(bg.receipt.documentPickerUnavailableTitle, bg.receipt.documentPickerUnavailableBody);
+      showAppDialog({
+        title: bg.receipt.documentPickerUnavailableTitle,
+        message: bg.receipt.documentPickerUnavailableBody,
+      });
       return;
     }
 
@@ -270,10 +308,16 @@ export function ReceiptScanScreen({ navigation }: Props) {
       } else if (mimeType.startsWith('image/')) {
         await runScan(asset.uri);
       } else {
-        Alert.alert(bg.receipt.unsupportedFileTitle, bg.receipt.unsupportedFileBody);
+        showAppDialog({
+          title: bg.receipt.unsupportedFileTitle,
+          message: bg.receipt.unsupportedFileBody,
+        });
       }
     } catch {
-      Alert.alert(bg.receipt.documentPickerUnavailableTitle, bg.receipt.documentPickerUnavailableBody);
+      showAppDialog({
+        title: bg.receipt.documentPickerUnavailableTitle,
+        message: bg.receipt.documentPickerUnavailableBody,
+      });
     }
   }, [runScan, runScanPdf]);
 
@@ -309,7 +353,7 @@ export function ReceiptScanScreen({ navigation }: Props) {
   const handleAccept = async () => {
     const selected = items.filter((i) => i.included && i.name.trim());
     if (selected.length === 0) {
-      Alert.alert(bg.receipt.nothingSelected);
+      showAppDialog({ title: bg.receipt.nothingSelected });
       return;
     }
 
@@ -350,63 +394,63 @@ export function ReceiptScanScreen({ navigation }: Props) {
 
       await schedulePantryReminders(justAdded).catch(() => 0);
 
-      Alert.alert(
-        bg.receipt.savedTitle,
-        bg.receipt.savedBody.replace('{count}', String(selected.length)),
-        [{ text: 'OK', onPress: () => navigation.goBack() }],
-      );
+      showAppDialog({
+        title: bg.receipt.savedTitle,
+        message: bg.receipt.savedBody.replace('{count}', String(selected.length)),
+        actions: [{ label: bg.common.ok, tone: 'primary', onPress: () => navigation.goBack() }],
+      });
     } finally {
       setSaving(false);
     }
   };
 
-  return (
-    <Screen scroll padded edges={['top', 'left', 'right', 'bottom']}>
-      <ScreenHeader subtitle={bg.receipt.subtitle} showBack onBack={() => navigation.goBack()} />
+  const tier: ReceiptPlanTier = planTier === 'premium' ? 'premium' : 'free';
+  const quotaCounts = quotaQuery.data ?? null;
+  const planPill = quotaCounts
+    ? bg.receipt.planRemaining
+        .replace('{plan}', tier === 'premium' ? bg.paywall.premium : bg.receipt.planFree)
+        .replace('{count}', String(presentReceiptQuota(tier, quotaCounts).remaining))
+    : tier === 'premium'
+      ? bg.paywall.premium
+      : bg.receipt.planFree;
 
-      <View style={styles.content}>
-        {planTier !== 'premium' ? (
-          <View style={styles.badgeRow}>
-            <Badge label={bg.receipt.freeQuotaBadge} variant="warning" />
-            <Badge label={bg.paywall.premium} variant="premium" />
-          </View>
-        ) : (
-          <Badge label={bg.receipt.premiumBadge} variant="premium" />
-        )}
+  return (
+    // iOS presents this route as a sheet that already starts below the status bar.
+    <Screen
+      scroll
+      padded
+      edges={Platform.OS === 'ios' ? ['left', 'right', 'bottom'] : ['top', 'left', 'right', 'bottom']}
+    >
+      <View style={[styles.content, Platform.OS === 'ios' ? styles.iosTop : null]}>
+        <ScanTopBar title={bg.receipt.title} pill={planPill} onBack={() => navigation.goBack()} />
 
         {phase === 'pick' ? (
-          <Card>
-            <AppText variant="muted" style={{ marginBottom: spacing.md }}>
-              {bg.receipt.pickHint}
-            </AppText>
-            <View style={styles.pickRow}>
-              <PrimaryButton
-                title={bg.receipt.takePhoto}
-                variant="primary"
-                onPress={() => void takePhoto()}
-                style={{ flex: 1 }}
-              />
-              <PrimaryButton
-                title={bg.receipt.uploadPhoto}
-                variant="brass"
-                onPress={() => void pickFromLibrary()}
-                style={{ flex: 1 }}
-              />
-            </View>
-            <PrimaryButton
-              title={bg.receipt.uploadFile}
-              variant="ghost"
-              onPress={() => void pickDocument()}
-              style={{ marginTop: spacing.sm }}
+          <>
+            <UsageQuotaBanner
+              tier={tier}
+              counts={quotaCounts}
+              onUpgrade={() => navigation.navigate('Paywall')}
             />
-            {error ? (
-              <AppText style={{ color: palette.danger, marginTop: spacing.md }}>{error}</AppText>
-            ) : null}
-          </Card>
+            <ScanDropzone onTakePhoto={() => void takePhoto()} />
+            <UploadActions
+              onChooseGallery={() => void pickFromLibrary()}
+              onUploadDocument={() => void pickDocument()}
+            />
+            {error ? <AppText style={{ color: palette.danger }}>{error}</AppText> : null}
+            <View style={styles.support}>
+              <ScanTips />
+              <ScanPrivacyNote />
+            </View>
+          </>
         ) : null}
 
         {phase === 'scanning' ? (
-          <Card style={styles.loadingCard}>
+          <View
+            style={[
+              styles.loadingZone,
+              { backgroundColor: palette.card, borderColor: palette.border },
+            ]}
+          >
             <ActivityIndicator color={palette.primary} size="large" />
             <AppText variant="subtitle" style={{ textAlign: 'center' }}>
               {bg.receipt.scanning}
@@ -414,7 +458,7 @@ export function ReceiptScanScreen({ navigation }: Props) {
             <AppText variant="muted" style={{ textAlign: 'center' }}>
               {bg.receipt.scanningSub}
             </AppText>
-          </Card>
+          </View>
         ) : null}
 
         {phase === 'preview' ? (
@@ -475,6 +519,7 @@ export function ReceiptScanScreen({ navigation }: Props) {
               loading={saving}
               disabled={saving || includedCount === 0}
               onPress={() => void handleAccept()}
+              style={styles.primaryAction}
             />
 
             <PrimaryButton
@@ -493,10 +538,49 @@ export function ReceiptScanScreen({ navigation }: Props) {
 }
 
 const styles = StyleSheet.create({
-  content: { marginTop: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxxl },
-  badgeRow: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
-  pickRow: { flexDirection: 'row', gap: spacing.sm },
-  loadingCard: { alignItems: 'center', gap: spacing.md, paddingVertical: spacing.xl },
+  content: { flexGrow: 1, gap: spacing.lg, paddingBottom: spacing.xxl },
+  iosTop: { paddingTop: spacing.sm },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 48,
+  },
+  backBtn: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: -spacing.sm,
+  },
+  topTitle: { flex: 1 },
+  planPill: {
+    maxWidth: 148,
+    borderWidth: 1,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  planPillText: { fontWeight: '600' },
+  support: {
+    flexGrow: 1,
+    justifyContent: 'flex-end',
+    gap: spacing.xl,
+    paddingTop: spacing.sm,
+  },
+  primaryAction: {
+    minHeight: 48,
+    borderRadius: radius.lg,
+  },
+  loadingZone: {
+    minHeight: 240,
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+    padding: spacing.lg,
+  },
   list: { gap: spacing.sm },
   skippedSection: { gap: spacing.sm },
   item: {

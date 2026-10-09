@@ -98,11 +98,6 @@ export function AuthScreen() {
             <AppText variant="title" style={styles.title}>
               {isRegister ? 'Create account' : 'Welcome back'}
             </AppText>
-            <AppText variant="muted" style={styles.subtitle}>
-              {isRegister
-                ? 'Sign up with your email to save recipes, organize your cooking, and explore delicious meals anytime.'
-                : 'Sign in with your email to access your saved recipes, meal plans, and favorite dishes.'}
-            </AppText>
           </View>
 
           {error ? <AppText style={[styles.message, { color: palette.danger }]}>{error}</AppText> : null}
@@ -217,7 +212,7 @@ export function AuthScreen() {
               <AuthField icon="mail-outline" placeholder="Email Address" value={email} onChangeText={setEmail}
                 autoCapitalize="none" keyboardType="email-address" autoComplete="email" textContentType="emailAddress" />
               <PrimaryButton title="Send reset email" variant="primary" loading={busy} onPress={requestReset} />
-              <PrimaryButton title="Back to login" variant="ghost" onPress={() => setStep('providers')} />
+              <PrimaryButton title="Back to login" variant="secondary" onPress={() => setStep('providers')} />
             </View>
           ) : null}
 
@@ -243,7 +238,7 @@ export function AuthScreen() {
                 if (!otp.trim()) throw new Error(bg.auth.enterCode);
                 await verifyOtp(email, otp);
               })} style={styles.buttonGap} />
-              <PrimaryButton title="Use a different email" variant="ghost" onPress={() => setStep('providers')} />
+              <PrimaryButton title="Use a different email" variant="secondary" onPress={() => setStep('providers')} />
             </View>
           ) : null}
 
@@ -304,7 +299,6 @@ const styles = StyleSheet.create({
   pad: { paddingVertical: spacing.xl, gap: spacing.lg, flexGrow: 1, justifyContent: 'center' },
   header: { alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm },
   title: { ...typography.title, textAlign: 'center' },
-  subtitle: { ...typography.body, textAlign: 'center', maxWidth: 330 },
   message: { textAlign: 'center' },
   form: { gap: spacing.md },
   modeRow: { flexDirection: 'row', borderRadius: radius.pill, padding: spacing.xs },

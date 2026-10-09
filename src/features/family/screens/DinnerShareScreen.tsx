@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import type { FamilyStackParamList } from '@/app/navigation/types';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
@@ -13,6 +13,7 @@ import { bg } from '@/shared/i18n/strings';
 import { isQuotaExceededError } from '@/shared/utils/quotaErrors';
 import { spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
+import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { AppText } from '@/shared/ui/AppText';
 import { Badge } from '@/shared/ui/Badge';
 import { Card } from '@/shared/ui/Card';
@@ -103,31 +104,39 @@ export function DinnerShareScreen({ navigation }: Props) {
   };
 
   const handleLeave = (shareId: string) => {
-    Alert.alert(bg.family.leaveConfirmTitle, bg.family.leaveConfirmBody, [
-      { text: bg.family.cancel, style: 'cancel' },
-      {
-        text: bg.family.leaveShare,
-        style: 'destructive',
-        onPress: () => {
-          setActiveShareId(null);
-          void leaveShare(shareId).catch(() => undefined);
+    showAppDialog({
+      title: bg.family.leaveConfirmTitle,
+      message: bg.family.leaveConfirmBody,
+      actions: [
+        { label: bg.family.cancel, tone: 'cancel' },
+        {
+          label: bg.family.leaveShare,
+          tone: 'destructive',
+          onPress: () => {
+            setActiveShareId(null);
+            void leaveShare(shareId).catch(() => undefined);
+          },
         },
-      },
-    ]);
+      ],
+    });
   };
 
   const handleEnd = (shareId: string) => {
-    Alert.alert(bg.family.endConfirmTitle, bg.family.endConfirmBody, [
-      { text: bg.family.cancel, style: 'cancel' },
-      {
-        text: bg.family.endShare,
-        style: 'destructive',
-        onPress: () => {
-          setActiveShareId(null);
-          void endShare(shareId).catch(() => undefined);
+    showAppDialog({
+      title: bg.family.endConfirmTitle,
+      message: bg.family.endConfirmBody,
+      actions: [
+        { label: bg.family.cancel, tone: 'cancel' },
+        {
+          label: bg.family.endShare,
+          tone: 'destructive',
+          onPress: () => {
+            setActiveShareId(null);
+            void endShare(shareId).catch(() => undefined);
+          },
         },
-      },
-    ]);
+      ],
+    });
   };
 
   const useInSuggestions = () => {
@@ -287,15 +296,17 @@ export function DinnerShareScreen({ navigation }: Props) {
 
             <PrimaryButton
               title={bg.family.leaveShare}
-              variant="ghost"
+              variant="secondary"
               disabled={isLeavingOrEnding}
+              style={{ borderWidth: 1, borderColor: palette.textMuted }}
               onPress={() => handleLeave(summary.share.id)}
             />
             {isHost ? (
               <PrimaryButton
                 title={bg.family.endShare}
-                variant="ghost"
+                variant="secondary"
                 disabled={isLeavingOrEnding}
+                style={{ borderWidth: 1, borderColor: palette.textMuted }}
                 onPress={() => handleEnd(summary.share.id)}
               />
             ) : null}

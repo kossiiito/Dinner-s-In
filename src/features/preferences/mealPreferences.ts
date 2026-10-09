@@ -3,7 +3,7 @@ export const MEAL_PREFERENCE_GROUPS = [
     id: 'cuisine',
     label: 'Cuisine',
     mode: 'multiple',
-    options: ['American', 'Italian', 'Mexican', 'Asian', 'Mediterranean', 'Middle Eastern', 'Bulgarian'],
+    options: ['American', 'Italian', 'Mexican', 'Asian', 'Mediterranean', 'Indian', 'Middle Eastern', 'Bulgarian'],
     popularOptions: ['American', 'Italian', 'Mexican', 'Asian'],
   },
   {
@@ -88,6 +88,22 @@ export const DEFAULT_MEAL_PREFERENCES: MealPreferences = {
   servings: ['2'],
   cooking_style: ['Quick'],
 };
+
+export function householdSizeBucket(count: number): string {
+  const options = MEAL_PREFERENCE_GROUPS.find((group) => group.id === 'servings')?.options;
+  const match = (label: string) => options?.find((option) => option === label) ?? label;
+  if (count <= 1) return match('1');
+  if (count === 2) return match('2');
+  if (count <= 4) return match('3–4');
+  return match('5+');
+}
+
+export function servingsCountFromHousehold(bucket: string | undefined): number {
+  if (bucket === '1') return 1;
+  if (bucket === '3–4') return 4;
+  if (bucket === '5+') return 5;
+  return 2;
+}
 
 export function toggleMealPreference(
   preferences: MealPreferences,

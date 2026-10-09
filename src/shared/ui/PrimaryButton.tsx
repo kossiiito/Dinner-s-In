@@ -18,7 +18,7 @@ import { useAppTheme } from '../theme/ThemeProvider';
 type Props = {
   title: string;
   onPress: () => void;
-  variant?: 'primary' | 'ghost' | 'accent' | 'brass';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'accent' | 'brass';
   style?: ViewStyle;
   loading?: boolean;
   disabled?: boolean;
@@ -43,15 +43,18 @@ export function PrimaryButton({
   const { palette } = useAppTheme();
   const isPrimary = variant === 'primary';
   const isAccent = variant === 'accent' || variant === 'brass';
+  const isSecondary = variant === 'secondary';
   const isGhost = variant === 'ghost';
 
   const bg = isPrimary
     ? palette.primary
     : isAccent
       ? palette.brassMid
-      : palette.cream;
-  const border = isGhost ? palette.chipBorder : isPrimary ? palette.primary : palette.brassMid;
-  const textColor = isGhost ? palette.text : '#FFFFFF';
+      : isSecondary
+        ? palette.cream
+        : 'transparent';
+  const border = isSecondary ? palette.chipBorder : 'transparent';
+  const textColor = isPrimary || isAccent ? '#FFFFFF' : palette.text;
 
   return (
     <Pressable
@@ -70,7 +73,8 @@ export function PrimaryButton({
           opacity: disabled ? 0.5 : pressed ? 0.88 : 1,
           transform: [{ scale: pressed && !disabled ? 0.98 : 1 }],
         },
-        isGhost && styles.ghostBorder,
+        isSecondary && styles.secondaryBorder,
+        isGhost && styles.ghost,
         style,
       ]}
     >
@@ -99,10 +103,10 @@ export function PrimaryButton({
 
 const styles = StyleSheet.create({
   base: {
-    paddingVertical: spacing.md + 2,
-    paddingHorizontal: spacing.lg + 2,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
     alignItems: 'center',
-    minHeight: 48,
+    minHeight: 44,
     justifyContent: 'center',
   },
   pill: {
@@ -113,7 +117,8 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
   },
-  ghostBorder: { borderWidth: 1 },
+  secondaryBorder: { borderWidth: 1 },
+  ghost: { borderWidth: 0 },
   label: typography.button,
   labelRow: {
     flexDirection: 'row',

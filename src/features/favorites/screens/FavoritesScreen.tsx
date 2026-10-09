@@ -8,6 +8,7 @@ import { useFavorites } from '@/features/favorites/hooks/useFavorites';
 import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
 import { NutritionStats } from '@/features/suggestions/components/NutritionStats';
 import { RecipeImage } from '@/features/suggestions/components/RecipeImage';
+import { formatIngredientLine } from '@/features/suggestions/utils/formatIngredientLine';
 import { NUTRITION_DISCLAIMER } from '@/shared/constants/legal';
 import { bg } from '@/shared/i18n/strings';
 import { radius, spacing } from '@/shared/theme/spacing';
@@ -31,7 +32,7 @@ export function FavoritesScreen(_props: Props) {
 
   return (
     <Screen scroll padded edges={['top', 'left', 'right']}>
-      <ScreenHeader subtitle={bg.favorites.subtitle} showBack />
+      <ScreenHeader title={bg.favorites.title} showBack />
 
       <View style={styles.content}>
         {!userId ? <AppText style={{ color: palette.danger }}>{bg.favorites.signIn}</AppText> : null}
@@ -50,9 +51,6 @@ export function FavoritesScreen(_props: Props) {
             </View>
             <AppText variant="subtitle" style={{ textAlign: 'center' }}>
               {bg.favorites.empty}
-            </AppText>
-            <AppText variant="muted" style={{ textAlign: 'center' }}>
-              {bg.favorites.emptySub}
             </AppText>
           </Card>
         ) : null}
@@ -113,7 +111,7 @@ export function FavoritesScreen(_props: Props) {
                 </AppText>
                 {recipe.ingredients.map((ing, idx) => (
                   <AppText key={idx} variant="muted">
-                    • {ing.amount} {ing.unit} {ing.name}
+                    • {formatIngredientLine(ing)}
                   </AppText>
                 ))}
                 <AppText variant="label" style={styles.section}>

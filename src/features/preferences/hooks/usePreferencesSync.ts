@@ -18,10 +18,14 @@ export function usePreferencesSync() {
       try {
         const sb = getSupabase();
         const prefs = getPreferencesPayload();
+        const displayName = prefs.displayName.trim();
 
         const { error: profileError } = await sb
           .from('profiles')
-          .update({ onboarding_completed_at: new Date().toISOString() })
+          .update({
+            onboarding_completed_at: new Date().toISOString(),
+            ...(displayName ? { display_name: displayName } : {}),
+          })
           .eq('id', userId);
         if (profileError) throw profileError;
 

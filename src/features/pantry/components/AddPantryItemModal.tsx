@@ -221,7 +221,7 @@ export function AddPantryItemModal({
           <View style={styles.actions}>
             <PrimaryButton
               title={bg.pantry.cancel}
-              variant="ghost"
+              variant="secondary"
               onPress={handleClose}
               style={styles.actionBtn}
             />

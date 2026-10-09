@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import type { MealPreferences } from '@/features/preferences/mealPreferences';
@@ -28,7 +28,24 @@ function mealPreferences(value: unknown): MealPreferences {
  */
 export function useAuthenticatedPreferences() {
   const { userId } = useAuthSession();
+  const completed = useOnboardingStore((s) => s.completed);
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'needs_onboarding' | 'error'>('idle');
+  // A persisted completed flag from another account must not skip onboarding.
+  // Only a false -> true transition after this session already showed the flow does.
+  const sawIncomplete = useRef(false);
+
+  useEffect(() => {
+    sawIncomplete.current = false;
+  }, [userId]);
+
+  useEffect(() => {
+    if (status === 'needs_onboarding' && !completed) {
+      sawIncomplete.current = true;
+    }
+    if (status === 'needs_onboarding' && completed && sawIncomplete.current) {
+      setStatus('ready');
+    }
+  }, [status, completed]);
 
   useEffect(() => {
     if (!userId) {

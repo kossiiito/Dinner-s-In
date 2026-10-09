@@ -67,7 +67,6 @@ export function GettingStartedCard({
       <View style={styles.header}>
         <View style={styles.titleWrap}>
           <AppText variant="subtitle">{bg.home.gettingStartedTitle}</AppText>
-          <AppText variant="muted">{bg.home.gettingStartedSubtitle}</AppText>
         </View>
         <AppText variant="label">{bg.home.progressPercent.replace('{percent}', String(percent))}</AppText>
       </View>

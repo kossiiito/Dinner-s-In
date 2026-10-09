@@ -1,9 +1,10 @@
 import React from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Edge, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
+import { useFloatingTabBarInset } from '@/shared/ui/useFloatingTabBarInset';
 
 type Props = {
   children: React.ReactNode;
@@ -12,15 +13,14 @@ type Props = {
   edges?: Edge[];
 };
 
-// SafeAreaView's `top` edge only pads exactly up to the OS safe-area boundary,
-// which still sits flush against notches / camera cutouts / hole-punches on
-// many devices (the boundary itself, not extra breathing room below it). We
-// handle the top edge manually so we can add clearance beyond the raw inset.
-const EXTRA_TOP_INSET = 16;
+// Android's top inset ends flush with the status bar, so content needs extra
+// clearance. iOS already includes that room under the notch or Dynamic Island.
+const EXTRA_TOP_INSET = Platform.OS === 'ios' ? 0 : spacing.xxxl;
 
 export function Screen({ children, scroll, padded = false, edges = ['left', 'right'] }: Props) {
   const { palette } = useAppTheme();
   const insets = useSafeAreaInsets();
+  const tabInset = useFloatingTabBarInset();
   const bg = { backgroundColor: palette.background };
   const pad = padded ? styles.padded : undefined;
 
@@ -32,8 +32,14 @@ export function Screen({ children, scroll, padded = false, edges = ['left', 'rig
     return (
       <SafeAreaView style={[styles.flex, bg]} edges={safeAreaEdges}>
         <ScrollView
-          contentContainerStyle={[styles.scrollContent, pad, topInset]}
+          contentContainerStyle={[
+            styles.scrollContent,
+            pad,
+            topInset,
+            tabInset > 0 ? { paddingBottom: tabInset } : null,
+          ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
           {children}
         </ScrollView>

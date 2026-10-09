@@ -35,6 +35,8 @@ export function getSupabase(): SupabaseClient {
           persistSession: true,
           autoRefreshToken: true,
           detectSessionInUrl: false,
+          // iOS auth sessions do not return the implicit-flow URL fragment.
+          flowType: 'pkce',
         },
       },
     );
@@ -47,4 +49,5 @@ export {
   getSupabaseConfigError,
   isSupabaseConfigured,
   isValidSupabaseUrl,
+  readEdgeFunctionErrorMessage,
 } from './supabaseErrors';

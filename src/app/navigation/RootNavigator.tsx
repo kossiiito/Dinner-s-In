@@ -1,5 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
-
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 
@@ -10,16 +8,6 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import * as SplashScreen from 'expo-splash-screen';
 
 import React, { useCallback, useEffect } from 'react';
-
-import {
-  Pressable,
-  type PressableProps,
-  type PressableStateCallbackType,
-  type StyleProp,
-  type ViewStyle,
-} from 'react-native';
-
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 
 
@@ -38,6 +26,8 @@ import { FamilyScreen } from '@/features/family/screens/FamilyScreen';
 import { HomeScreen } from '@/features/home/screens/HomeScreen';
 
 import { MoreMenuScreen, SettingsDetailScreen } from '@/features/more/screens/MoreScreen';
+
+import { OnboardingCookingScreen } from '@/features/onboarding/screens/OnboardingCookingScreen';
 
 import { OnboardingDietScreen } from '@/features/onboarding/screens/OnboardingDietScreen';
 
@@ -64,11 +54,9 @@ import { bg } from '@/shared/i18n/strings';
 
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 
-import { spacing } from '@/shared/theme/spacing';
-import { typography } from '@/shared/theme/typography';
-
 import { LoadingScreen } from '@/shared/ui/LoadingScreen';
 
+import { MainTabBar } from './MainTabBar';
 import type { FamilyStackParamList, MainTabParamList, MoreStackParamList, RootStackParamList } from './types';
 import {
   TabScreenTransition,
@@ -97,26 +85,6 @@ function PantryTabScreen(props: BottomTabScreenProps<MainTabParamList, 'Pantry'>
 function SuggestionsTabScreen(props: BottomTabScreenProps<MainTabParamList, 'Suggestions'>) {
   return <TabScreenTransition><SuggestionsScreen {...props} /></TabScreenTransition>;
 }
-
-type TabIconName = React.ComponentProps<typeof Ionicons>['name'];
-
-
-
-const TAB_ICONS: Record<keyof MainTabParamList, { active: TabIconName; inactive: TabIconName }> = {
-
-  Home: { active: 'home', inactive: 'home-outline' },
-
-  Pantry: { active: 'basket', inactive: 'basket-outline' },
-
-  Suggestions: { active: 'bulb', inactive: 'bulb-outline' },
-
-  Family: { active: 'people', inactive: 'people-outline' },
-
-  More: { active: 'ellipsis-horizontal-circle', inactive: 'ellipsis-horizontal-circle-outline' },
-
-};
-
-
 
 function MoreNavigator() {
 
@@ -170,50 +138,10 @@ function MoreTabNavigator() {
 
 
 
-// Icon + label content area, plus fixed top/bottom breathing room — the home
-// indicator / gesture-bar inset is added on top of this via insets.bottom so
-// the tappable icon/label area never shrinks on devices with no bottom inset.
-const TAB_BAR_BASE_HEIGHT = 56;
-const TAB_BAR_PADDING_TOP = 8;
-const TAB_BAR_PADDING_BOTTOM = 8;
-// External placement only — this must not change the pill's content height.
-const TAB_BAR_BOTTOM_GAP = spacing.xxl;
-
-type TabBarButtonProps = PressableProps & {
-  accessibilityState?: PressableProps['accessibilityState'];
-  style?: StyleProp<ViewStyle> | ((state: PressableStateCallbackType) => StyleProp<ViewStyle>);
-};
-
-function TabBarButton({ accessibilityState, style, ...props }: TabBarButtonProps) {
-  return (
-    <Pressable
-      {...props}
-      accessibilityRole="tab"
-      accessibilityState={accessibilityState}
-      style={({ pressed }) => [
-        {
-          alignItems: 'center',
-          justifyContent: 'center',
-          borderRadius: 24,
-          marginHorizontal: 2,
-          opacity: pressed ? 0.82 : 1,
-        },
-        typeof style === 'function' ? style({ pressed }) : style,
-      ]}
-    />
-  );
-}
-
 function MainTabs() {
-
-  const { palette, scheme } = useAppTheme();
-
   const markTabPress = useTabTransitionDirection();
 
-  const insets = useSafeAreaInsets();
-
   return (
-
     <Tabs.Navigator
       screenListeners={({ route, navigation: tabNavigation }) => ({
         tabPress: () => {
@@ -222,106 +150,17 @@ function MainTabs() {
           if (targetIndex !== tabNavigation.getState().index) markTabPress(targetIndex);
         },
       })}
-      screenOptions={({ route }) => ({
-
+      tabBar={(props) => <MainTabBar {...props} />}
+      screenOptions={{
         headerShown: false,
-
-        tabBarActiveTintColor: palette.primary,
-
-        tabBarInactiveTintColor: palette.textMuted,
-
-        // Five equal-width tabs leave only a narrow label area on phones.
-        // Keep the complete Friends & Family label visible instead of letting
-        // React Navigation replace its ending with an ellipsis.
-        tabBarItemStyle: { flex: 1, minWidth: 0 },
-
-          tabBarButton: (buttonProps) => (
-            <TabBarButton
-              {...buttonProps}
-              // The callback is rendered inside MainTabs so the active capsule
-              // follows the current light/dark palette without changing tabs.
-              style={[
-                buttonProps.style,
-                {
-                  marginVertical: 4,
-                  backgroundColor: buttonProps.accessibilityState?.selected
-                    ? palette.chipBorder
-                    : 'transparent',
-                },
-              ]}
-            />
-          ),
-
-        tabBarLabelStyle: {
-          ...typography.tab,
-          // Keep the icon/label group vertically centered in the tab item.
-          marginBottom: 0,
-          paddingHorizontal: 0,
-        },
-
         tabBarStyle: {
-
-          backgroundColor: scheme === 'light' ? 'rgba(255, 255, 255, 0.94)' : 'rgba(30, 41, 59, 0.94)',
-
-          borderColor: palette.border,
-
-          borderWidth: 1,
-
-          borderRadius: 32,
-
-          marginHorizontal: spacing.md,
-
-          // Keep the island visibly above the physical screen edge. The
-          // bottom safe-area inset remains inside the pill as padding.
-          marginBottom: TAB_BAR_BOTTOM_GAP,
-
-          paddingHorizontal: spacing.xs,
-
-          overflow: 'hidden',
-
-          elevation: 8,
-
-          shadowColor: '#000',
-
-          shadowOffset: { width: 0, height: -2 },
-
-          shadowOpacity: scheme === 'light' ? 0.06 : 0.2,
-
-          shadowRadius: 8,
-
-          // An overridden tabBarStyle disables react-navigation's own safe-area
-          // padding, which is what let labels sit under the home indicator
-          // before — so height/paddingBottom account for insets.bottom here.
-          height: TAB_BAR_BASE_HEIGHT + insets.bottom,
-
-          paddingTop: TAB_BAR_PADDING_TOP,
-
-          paddingBottom: TAB_BAR_PADDING_BOTTOM + insets.bottom,
-
+          position: 'absolute',
+          backgroundColor: 'transparent',
+          borderTopWidth: 0,
+          elevation: 0,
+          shadowOpacity: 0,
         },
-
-        tabBarIcon: ({ color, focused, size }) => {
-
-          const icons = TAB_ICONS[route.name];
-
-          return (
-
-            <Ionicons
-
-              name={focused ? icons.active : icons.inactive}
-
-              size={size}
-
-              color={color}
-
-            />
-
-          );
-
-        },
-
-      })}
-
+      }}
     >
 
       <Tabs.Screen name="Home" component={HomeTabScreen} options={{ title: bg.tabs.home, tabBarLabel: bg.tabs.home }} />
@@ -425,6 +264,8 @@ export function RootNavigator() {
             <Stack.Screen name="OnboardingGoals" component={OnboardingGoalsScreen} />
 
             <Stack.Screen name="OnboardingDiet" component={OnboardingDietScreen} />
+
+            <Stack.Screen name="OnboardingCooking" component={OnboardingCookingScreen} />
 
             <Stack.Screen name="OnboardingDone" component={OnboardingDoneScreen} />
 

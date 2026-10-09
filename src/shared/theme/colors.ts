@@ -2,38 +2,40 @@ import { DarkTheme as NavDark, DefaultTheme as NavLight, Theme } from '@react-na
 
 export type ColorScheme = 'light' | 'dark';
 
-// MealBuddy brand palette — terracotta primary, fresh-green success, muted
-// blue-grey secondary. Dark background uses Tailwind's slate-900/800 scale
+// MealBuddy brand palette — one terracotta accent, fresh-green success.
+// Dark background uses Tailwind's slate-900/800 scale
 // (#0F172A / #1E293B) rather than a warm near-black: the surface/card and
 // text values in the spec are already slate-family hex codes, so slate-900
 // keeps the whole dark theme on one coherent cool-neutral scale instead of
 // mixing a warm-black background with cool-slate cards.
 export const palettes = {
   light: {
-    background: '#FAFAFA',
+    background: '#FBF9F7',
     card: '#FFFFFF',
     surface: '#FFFFFF',
     text: '#1E293B',
     textMuted: '#64748B',
-    border: '#E5E7EB',
-    primary: '#C86240',
+    border: '#EFECE6',
+    primary: '#C85A32',
     primaryContrast: '#FFFFFF',
-    primaryMuted: '#F5E1D8',
-    accent: '#8EA4B5',
+    primaryMuted: '#FDF1EB',
+    accent: '#64748B',
     danger: '#C62828',
+    warningSurface: '#FEECEB',
+    warningText: '#D9383A',
     success: '#6DB067',
     heroGradientStart: '#A8502F',
     heroGradientMid: '#C86240',
     heroGradientEnd: '#E2916D',
     cream: '#F5F1EC',
-    brassLight: '#E8A47D',
-    brassMid: '#D97757',
+    brassLight: '#D4896A',
+    brassMid: '#C86240',
     brassDark: '#A8502F',
     brassText: '#7A3D22',
     brassSubtleStart: '#F7DFCB',
     brassSubtleMid: '#F0C7A8',
     brassSubtleEnd: '#E5AC85',
-    chipIcon: '#8EA4B5',
+    chipIcon: '#64748B',
     chipBorder: 'rgba(142, 164, 181, 0.28)',
     silverBadgeStart: '#FFFFFF',
     silverBadgeMid: '#E8E8E8',
@@ -53,13 +55,15 @@ export const palettes = {
     primary: '#D97757',
     primaryContrast: '#0F172A',
     primaryMuted: '#3D2A22',
-    accent: '#A9C0CE',
+    accent: '#94A3B8',
     danger: '#FF6B6B',
+    warningSurface: '#3A2224',
+    warningText: '#FF8A8A',
     success: '#7BC275',
     heroGradientStart: '#9A4A2C',
     heroGradientMid: '#C86240',
     heroGradientEnd: '#D97757',
-    cream: '#2A2422',
+    cream: '#0F172A',
     brassLight: '#E8A47D',
     brassMid: '#D97757',
     brassDark: '#A8502F',
@@ -67,7 +71,7 @@ export const palettes = {
     brassSubtleStart: '#3D2A1E',
     brassSubtleMid: '#4A3020',
     brassSubtleEnd: '#5C3A26',
-    chipIcon: '#A9C0CE',
+    chipIcon: '#94A3B8',
     chipBorder: 'rgba(142, 164, 181, 0.22)',
     silverBadgeStart: '#4A4A4A',
     silverBadgeMid: '#3A3A3A',

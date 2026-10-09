@@ -27,9 +27,21 @@ function mapAuthError(error: unknown): string {
 
 function getRedirectUri(): string {
   // createURL uses the configured custom scheme in dev/release builds and
-  // Expo's own exp:// URL when running in Expo Go, without localhost/IP
-  // addresses being baked into auth configuration.
-  return Linking.createURL('auth/callback', { scheme: env.appScheme });
+  // Expo's own exp:// URL when running in Expo Go.
+  const redirectTo = Linking.createURL('auth/callback', { scheme: env.appScheme });
+  try {
+    const url = new URL(redirectTo);
+    const isIpv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(url.hostname);
+    if (isIpv4 && url.hostname !== '127.0.0.1') {
+      // Supabase rejects non-loopback IP redirect hosts before checking the
+      // allow list, then falls back to the Site URL.
+      url.hostname = '127.0.0.1';
+      return url.toString();
+    }
+  } catch {
+    // Keep the URL produced by Linking.createURL.
+  }
+  return redirectTo;
 }
 
 async function createSessionFromUrl(url: string): Promise<void> {

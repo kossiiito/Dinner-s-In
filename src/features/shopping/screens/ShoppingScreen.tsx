@@ -30,7 +30,7 @@ export function ShoppingScreen(_props: Props) {
 
   return (
     <Screen scroll padded edges={['top', 'left', 'right']}>
-      <ScreenHeader subtitle={bg.shopping.subtitle} showBack />
+      <ScreenHeader title={bg.shopping.title} showBack />
 
       <View style={styles.content}>
         {!userId ? <AppText style={{ color: palette.danger }}>{bg.shopping.signIn}</AppText> : null}
@@ -66,9 +66,6 @@ export function ShoppingScreen(_props: Props) {
             </View>
             <AppText variant="subtitle" style={{ textAlign: 'center' }}>
               {bg.shopping.empty}
-            </AppText>
-            <AppText variant="muted" style={{ textAlign: 'center' }}>
-              {bg.shopping.emptySub}
             </AppText>
           </Card>
         ) : (

@@ -26,6 +26,7 @@ export type RootStackParamList = {
   OnboardingWelcome: undefined;
   OnboardingGoals: undefined;
   OnboardingDiet: undefined;
+  OnboardingCooking: undefined;
   OnboardingDone: undefined;
   Auth: undefined;
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;

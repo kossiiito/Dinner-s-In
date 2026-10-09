@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { MainTabParamList } from '@/app/navigation/types';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
@@ -16,6 +18,10 @@ import { PremiumCtaCard } from '@/features/home/components/PremiumCtaCard';
 import { usePantryStore } from '@/features/pantry/state/pantryStore';
 import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
 import { getUseSoonItems } from '@/features/pantry/utils/useSoonItems';
+import {
+  householdSizeBucket,
+  servingsCountFromHousehold,
+} from '@/features/preferences/mealPreferences';
 import { MealPreferencesSelector } from '@/features/preferences/components/MealPreferencesSelector';
 import {
   findAllergenViolations,
@@ -25,26 +31,38 @@ import {
 import { useShoppingList } from '@/features/shopping/hooks/useShoppingList';
 import { NutritionStats } from '@/features/suggestions/components/NutritionStats';
 import { PantryModeSelector } from '@/features/suggestions/components/PantryModeSelector';
-import { RecipeImage } from '@/features/suggestions/components/RecipeImage';
 import {
+  RecipeGenerationButton,
+  RecipeGenerationPreview,
+} from '@/features/suggestions/components/RecipeGenerationPreview';
+import { RecipeImage } from '@/features/suggestions/components/RecipeImage';
+import { ServingsStepper } from '@/features/suggestions/components/ServingsStepper';
+import { useRecipeGenerationProgress } from '@/features/suggestions/hooks/useRecipeGenerationProgress';
+import {
+  InsufficientIngredients,
   PantryMode,
   useGenerateSuggestion,
 } from '@/features/suggestions/hooks/useSuggestionsQuery';
+import { formatIngredientLine } from '@/features/suggestions/utils/formatIngredientLine';
+import { assessPantryViability } from '@/features/suggestions/utils/pantryViability';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { NUTRITION_DISCLAIMER } from '@/shared/constants/legal';
 import { bg } from '@/shared/i18n/strings';
+import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
-import { sanitizeDigits } from '@/shared/utils/numericInput';
 import { isQuotaExceededError } from '@/shared/utils/quotaErrors';
 import { radius, spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
 import { Badge } from '@/shared/ui/Badge';
 import { Card } from '@/shared/ui/Card';
-import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
-import { Skeleton } from '@/shared/ui/Skeleton';
+import {
+  FLOATING_TAB_ISLAND_HEIGHT,
+  floatingTabBarBottomOffset,
+  useFloatingTabBarInset,
+} from '@/shared/ui/useFloatingTabBarInset';
 
 type Props = BottomTabScreenProps<MainTabParamList, 'Suggestions'>;
 
@@ -57,12 +75,15 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   const goals = useOnboardingStore((s) => s.goals);
   const mealPreferences = useOnboardingStore((s) => s.mealPreferences);
   const setMealPreferences = useOnboardingStore((s) => s.setMealPreferences);
-  const [servingsInput, setServingsInput] = useState('2');
+  const storedServings = mealPreferences.servings?.[0];
+  const servingsTouched = useRef(false);
+  const [servingsCount, setServingsCount] = useState(() => servingsCountFromHousehold(storedServings));
   const [pantryMode, setPantryMode] = useState<PantryMode>(
     route.params?.useSoon ? 'use_soon' : 'mainly_pantry',
   );
   const [expanded, setExpanded] = useState(true);
   const [generatedTitles, setGeneratedTitles] = useState<string[]>([]);
+  const [pantryBlock, setPantryBlock] = useState<InsufficientIngredients | null>(null);
   const generate = useGenerateSuggestion();
   const { isFavorite, addFavorite, removeFavorite, isToggling } = useFavorites();
   const { startCooking, isDeducting } = useStartCooking();
@@ -84,6 +105,11 @@ export function SuggestionsScreen({ navigation, route }: Props) {
     setPantryMode('use_soon');
   }, [route.params?.useSoon]);
 
+  useEffect(() => {
+    if (servingsTouched.current) return;
+    setServingsCount(servingsCountFromHousehold(storedServings));
+  }, [storedServings]);
+
   const useSoonItems = useMemo(() => getUseSoonItems(pantryItems), [pantryItems]);
 
   const allergenRestrictions = useMemo(
@@ -96,31 +122,35 @@ export function SuggestionsScreen({ navigation, route }: Props) {
     [activeProfiles, activeShareId, allergens, dinnerShareSummary?.merged.allergens, isDinnerShareHost],
   );
 
+  const generatedRecipe = generate.data?.status === 'success' ? generate.data : undefined;
+
   const allergenViolations = useMemo(() => {
-    if (!generate.data || allergenRestrictions.length === 0) return [];
-    return findAllergenViolations(recipeTextFields(generate.data), allergenRestrictions);
-  }, [allergenRestrictions, generate.data]);
+    if (!generatedRecipe || allergenRestrictions.length === 0) return [];
+    return findAllergenViolations(recipeTextFields(generatedRecipe), allergenRestrictions);
+  }, [allergenRestrictions, generatedRecipe]);
 
   const isRecipeUnsafe = allergenViolations.length > 0;
 
   const missingIngredients = useMemo(
-    () => (generate.data?.ingredients ?? []).filter((ing) => ing.from_pantry === false),
-    [generate.data?.ingredients],
+    () => (generatedRecipe?.ingredients ?? []).filter((ing) => ing.from_pantry === false),
+    [generatedRecipe],
   );
 
   const isUseSoonMode = pantryMode === 'use_soon';
 
-  const ingredients = isUseSoonMode
-    ? useSoonItems.map((i) => i.name)
-    : pantryItems.map((i) => i.name);
-  const recipeId = generate.data?.id;
+  const pantrySource = isUseSoonMode ? useSoonItems : pantryItems;
+  const ingredients = pantrySource.map((item) => item.name);
+  const pantryIngredients = pantrySource.map((item) =>
+    item.category ? { name: item.name, category: item.category } : { name: item.name },
+  );
+  const recipeId = generatedRecipe?.id;
   const favorited = isFavorite(recipeId);
   const canGenerate = Boolean(userId) && ingredients.length > 0;
-  const parsedServings = Math.min(12, Math.max(1, Number(servingsInput) || 0));
+  const parsedServings = Math.min(12, Math.max(1, servingsCount));
   const generationContextKey = useMemo(
     () =>
       JSON.stringify({
-        ingredients,
+        pantryIngredients,
         dietTags,
         mealPreferences,
         allergens,
@@ -145,7 +175,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
       dietTags,
       dinnerShareSummary?.merged,
       goals,
-      ingredients,
+      pantryIngredients,
       mealPreferences,
       pantryMode,
       parsedServings,
@@ -155,14 +185,46 @@ export function SuggestionsScreen({ navigation, route }: Props) {
 
   useEffect(() => {
     setGeneratedTitles([]);
+    setPantryBlock(null);
   }, [generationContextKey]);
+
+  const updateServings = (next: number) => {
+    const clamped = Math.min(12, Math.max(1, next));
+    servingsTouched.current = true;
+    setServingsCount(clamped);
+    const bucket = householdSizeBucket(clamped);
+    if (mealPreferences.servings?.[0] !== bucket) {
+      setMealPreferences({ ...mealPreferences, servings: [bucket] });
+    }
+  };
 
   const goToFamily = () => {
     navigation.navigate('Family', { screen: 'FamilyHub' });
   };
 
-  const handleGenerate = (options?: { forceRefresh?: boolean }) => {
+  const handleGenerate = (options?: { forceRefresh?: boolean; pantryMode?: PantryMode }) => {
+    const mode = options?.pantryMode ?? pantryMode;
     if (!userId || ingredients.length === 0) return;
+    if (mode === 'pantry_only') {
+      const dietForViability = [
+        ...dietTags,
+        ...(isDinnerShareHost ? dinnerShareSummary?.merged.dietTags ?? [] : []),
+      ];
+      const assessment = assessPantryViability(ingredients, {
+        dietTags: dietForViability,
+        allergens: allergenRestrictions,
+      });
+      if (!assessment.viable) {
+        generate.reset();
+        setPantryBlock({
+          status: 'insufficient_ingredients',
+          message: assessment.message,
+          recommended_staples: assessment.recommended_staples,
+        });
+        return;
+      }
+    }
+    setPantryBlock(null);
     const extraRestrictions =
       activeProfiles.length > 0
         ? {
@@ -173,7 +235,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
         : undefined;
     void generate.mutate(
       {
-        ingredients,
+        ingredients: pantryIngredients,
         preferences: {
           diet: dietTags,
           allergens,
@@ -184,14 +246,18 @@ export function SuggestionsScreen({ navigation, route }: Props) {
         extraRestrictions,
         sharedShareId: isDinnerShareHost ? activeShareId ?? undefined : undefined,
         servings: parsedServings || undefined,
-        pantryMode,
+        pantryMode: mode,
         excludedTitles: generatedTitles,
       },
       {
-        onSuccess: (recipe) => {
+        onSuccess: (result) => {
+          if (result.status === 'insufficient_ingredients') {
+            setPantryBlock(result);
+            return;
+          }
           useGettingStartedStore.getState().markRecipeGenerated();
           setGeneratedTitles((previous) =>
-            [...previous, recipe.title.trim()]
+            [...previous, result.title.trim()]
               .filter(Boolean)
               .filter((title, index, titles) => titles.indexOf(title) === index)
               .slice(-20),
@@ -213,25 +279,41 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   const toggleFavorite = async () => {
     if (!recipeId) return;
     if (favorited) await removeFavorite(recipeId);
-    else if (generate.data) await addFavorite(recipeId, generate.data);
+    else if (generatedRecipe) await addFavorite(recipeId, generatedRecipe);
+  };
+
+  const handleAddBasicsToShopping = () => {
+    if (!pantryBlock) return;
+    if (!shoppingUserId) {
+      showAppDialog({ title: bg.shopping.title, message: bg.suggestions.addMissingSignIn });
+      return;
+    }
+    void addManyItems(pantryBlock.recommended_staples)
+      .then((addedCount) => {
+        showAppDialog({
+          title: bg.shopping.title,
+          message: bg.suggestions.addMissingSuccess.replace('{count}', String(addedCount)),
+        });
+      })
+      .catch(() => undefined);
   };
 
   const handleAddMissingToShopping = () => {
     if (missingIngredients.length === 0) {
-      Alert.alert(bg.shopping.title, bg.suggestions.addMissingEmpty);
+      showAppDialog({ title: bg.shopping.title, message: bg.suggestions.addMissingEmpty });
       return;
     }
     if (!shoppingUserId) {
-      Alert.alert(bg.shopping.title, bg.suggestions.addMissingSignIn);
+      showAppDialog({ title: bg.shopping.title, message: bg.suggestions.addMissingSignIn });
       return;
     }
     const names = missingIngredients.map((ing) => ing.name);
     void addManyItems(names)
       .then((addedCount) => {
-        Alert.alert(
-          bg.shopping.title,
-          bg.suggestions.addMissingSuccess.replace('{count}', String(addedCount)),
-        );
+        showAppDialog({
+          title: bg.shopping.title,
+          message: bg.suggestions.addMissingSuccess.replace('{count}', String(addedCount)),
+        });
       })
       .catch(() => undefined);
   };
@@ -239,15 +321,46 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   const errorMsg = generate.error instanceof Error ? generate.error.message : '';
   const isQuotaError = isQuotaExceededError(errorMsg);
   const isAllergenServerError = errorMsg === 'ALLERGEN_VIOLATION';
+  const generation = useRecipeGenerationProgress(
+    generate.isPending
+      ? 'pending'
+      : generate.isError
+        ? 'error'
+        : generate.data?.status === 'insufficient_ingredients'
+          ? 'insufficient'
+          : generate.data?.status === 'success'
+            ? 'success'
+            : 'idle',
+  );
+
+  const insets = useSafeAreaInsets();
+  const tabInset = useFloatingTabBarInset();
+  const dockBottom =
+    tabInset > 0
+      ? floatingTabBarBottomOffset(insets.bottom) + FLOATING_TAB_ISLAND_HEIGHT + spacing.sm
+      : insets.bottom + spacing.sm;
+
+  const blockMessage = !userId
+    ? bg.suggestions.signIn
+    : userId && !isUseSoonMode && pantryItems.length === 0
+      ? bg.suggestions.needIngredients
+      : userId && isUseSoonMode && useSoonItems.length === 0
+        ? bg.suggestions.useSoonEmpty
+        : null;
+  const dockExtra = blockMessage ? 36 : 0;
 
   return (
-    <Screen scroll padded edges={['top', 'left', 'right']}>
-      <View style={styles.content}>
-        <View style={styles.header}>
-          <AppText variant="title">{bg.suggestions.title}</AppText>
-          <AppText variant="muted">{bg.suggestions.subtitle}</AppText>
-        </View>
-        {userId && (familyProfiles.length > 0 || activeShareId) ? (
+    <Screen padded edges={['top', 'left', 'right']}>
+      <View style={styles.flex}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: dockBottom + 56 + dockExtra + spacing.xl },
+          ]}
+        >
+          {userId && (familyProfiles.length > 0 || activeShareId) ? (
           <Card onPress={goToFamily}>
             <View style={styles.familyHeaderRow}>
               <AppText variant="subtitle">{bg.family.filtersTitle}</AppText>
@@ -285,61 +398,30 @@ export function SuggestionsScreen({ navigation, route }: Props) {
             {activeShareId ? (
               <Badge label={bg.family.activeShare} variant="premium" />
             ) : null}
-            {activeProfiles.length === 0 && !activeShareId ? (
-              <AppText variant="muted">{bg.family.filtersNone}</AppText>
-            ) : null}
           </Card>
         ) : null}
 
-        <Card>
-          <View style={{ marginTop: spacing.md }}>
-            <PantryModeSelector
-              value={pantryMode}
-              onChange={setPantryMode}
-              useSoonDisabled={useSoonItems.length === 0}
-            />
-          </View>
+        <PantryModeSelector
+          value={pantryMode}
+          onChange={setPantryMode}
+          useSoonDisabled={useSoonItems.length === 0}
+        />
 
-          <MealPreferencesSelector value={mealPreferences} onChange={setMealPreferences} />
+        <MealPreferencesSelector
+          layout="generate"
+          value={mealPreferences}
+          onChange={setMealPreferences}
+          surfaceColor={palette.background}
+        />
 
-          <View style={styles.dietServingsRow}>
-            <Input
-              label={bg.suggestions.servings}
-              value={servingsInput}
-              onChangeText={(text) => setServingsInput(sanitizeDigits(text))}
-              placeholder={bg.suggestions.servingsPlaceholder}
-              keyboardType="number-pad"
-              maxLength={2}
-              style={styles.servingsInput}
-            />
-          </View>
+        <ServingsStepper value={servingsCount} onChange={updateServings} />
 
-          {!userId ? <AppText style={{ color: palette.danger }}>{bg.suggestions.signIn}</AppText> : null}
-          {userId && !isUseSoonMode && pantryItems.length === 0 ? (
-            <AppText style={{ color: palette.danger }}>{bg.suggestions.needIngredients}</AppText>
-          ) : null}
-          {userId && isUseSoonMode && useSoonItems.length === 0 ? (
-            <AppText style={{ color: palette.danger }}>{bg.suggestions.useSoonEmpty}</AppText>
-          ) : null}
-
-          <PrimaryButton
-            title={generate.isPending ? bg.suggestions.generating : bg.suggestions.generate}
-            variant="brass"
-            loading={generate.isPending}
-            disabled={!canGenerate}
-            onPress={() => handleGenerate()}
-            style={{ marginTop: spacing.md }}
+        {generation.busy ? (
+          <RecipeGenerationPreview
+            message={generation.message}
+            stepIndex={generation.stepIndex}
+            reduceMotion={generation.reduceMotion}
           />
-
-        </Card>
-
-        {generate.isPending ? (
-          <Card>
-            <Skeleton height={24} style={{ marginBottom: spacing.sm }} />
-            <Skeleton height={16} width="60%" />
-            <Skeleton height={16} style={{ marginTop: spacing.sm }} />
-            <Skeleton height={16} width="80%" style={{ marginTop: spacing.sm }} />
-          </Card>
         ) : null}
 
         {generate.error && !isQuotaError ? (
@@ -350,7 +432,37 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           </Card>
         ) : null}
 
-        {generate.data ? (
+        {pantryBlock ? (
+          <Card>
+            <AppText variant="subtitle">{bg.suggestions.insufficientTitle}</AppText>
+            <AppText variant="muted" style={{ marginTop: spacing.xs }}>
+              {pantryBlock.message}
+            </AppText>
+            <View style={[styles.badges, { marginTop: spacing.md }]}>
+              {pantryBlock.recommended_staples.map((item) => (
+                <Badge key={item} label={item} />
+              ))}
+            </View>
+            <PrimaryButton
+              title={bg.suggestions.addBasicsToShopping}
+              variant="primary"
+              loading={isAddingMany}
+              disabled={isAddingMany}
+              onPress={handleAddBasicsToShopping}
+              style={{ marginTop: spacing.md }}
+            />
+            <PrimaryButton
+              title={bg.suggestions.relaxPantryMode}
+              variant="secondary"
+              disabled={generation.busy || !userId}
+              onPress={() => {
+                setPantryMode('mainly_pantry');
+                handleGenerate({ pantryMode: 'mainly_pantry' });
+              }}
+              style={{ marginTop: spacing.sm }}
+            />
+          </Card>
+        ) : generatedRecipe && generation.revealed ? (
           <Card>
             {isRecipeUnsafe ? (
               <View
@@ -374,39 +486,34 @@ export function SuggestionsScreen({ navigation, route }: Props) {
                   </AppText>
                 ))}
                 <PrimaryButton
-                  title={
-                    generate.isPending
-                      ? bg.suggestions.regenerating
-                      : bg.suggestions.regenerateSafe
-                  }
+                  title={bg.suggestions.regenerateSafe}
                   variant="ghost"
-                  loading={generate.isPending}
-                  disabled={!canGenerate}
+                  disabled={!canGenerate || generation.busy}
                   onPress={() => handleGenerate({ forceRefresh: true })}
                   style={{ marginTop: spacing.sm }}
                 />
               </View>
             ) : null}
 
-            <RecipeImage uri={generate.data.image_url} />
+            <RecipeImage uri={generatedRecipe.image_url} />
 
             <View style={styles.recipeHeader}>
               <View style={{ flex: 1, gap: spacing.xs }}>
-                <AppText variant="subtitle">{generate.data.title}</AppText>
+                <AppText variant="subtitle">{generatedRecipe.title}</AppText>
                 <View style={styles.badges}>
-                  {generate.data.minutes != null ? <Badge label={`${generate.data.minutes} ${bg.common.min}`} /> : null}
-                  {generate.data.servings != null ? <Badge label={`${generate.data.servings} servings`} /> : null}
-                  {generate.data.cached ? <Badge label={bg.suggestions.cached} variant="success" /> : null}
+                  {generatedRecipe.minutes != null ? <Badge label={`${generatedRecipe.minutes} ${bg.common.min}`} /> : null}
+                  {generatedRecipe.servings != null ? <Badge label={`${generatedRecipe.servings} servings`} /> : null}
+                  {generatedRecipe.cached ? <Badge label={bg.suggestions.cached} variant="success" /> : null}
                 </View>
               </View>
               {recipeId ? (
                 <Pressable
                   onPress={() => void toggleFavorite()}
                   disabled={isToggling}
-                  hitSlop={12}
                   accessibilityRole="button"
                   accessibilityLabel={favorited ? bg.suggestions.unfavorite : bg.suggestions.favorite}
                   accessibilityState={{ disabled: isToggling, selected: favorited }}
+                  style={styles.favoriteButton}
                 >
                   <Ionicons
                     name={favorited ? 'heart' : 'heart-outline'}
@@ -417,8 +524,8 @@ export function SuggestionsScreen({ navigation, route }: Props) {
               ) : null}
             </View>
 
-            {generate.data.nutrition_per_100g ? (
-              <NutritionStats nutrition={generate.data.nutrition_per_100g} style={styles.recipeNutrition} />
+            {generatedRecipe.nutrition_per_100g ? (
+              <NutritionStats nutrition={generatedRecipe.nutrition_per_100g} style={styles.recipeNutrition} />
             ) : null}
 
             <Pressable
@@ -443,16 +550,16 @@ export function SuggestionsScreen({ navigation, route }: Props) {
                 <AppText variant="label" style={styles.section}>
                   {bg.suggestions.ingredients}
                 </AppText>
-                {generate.data.ingredients.map((ing, idx) => (
+                {generatedRecipe.ingredients.map((ing, idx) => (
                   <AppText key={`${ing.name}-${idx}`} variant="muted">
-                    • {ing.amount} {ing.unit} {ing.name}
+                    • {formatIngredientLine(ing)}
                     {ing.from_pantry ? ` (${bg.common.fromPantry})` : ''}
                   </AppText>
                 ))}
                 <AppText variant="label" style={styles.section}>
                   {bg.suggestions.steps}
                 </AppText>
-                {generate.data.steps.map((step, idx) => (
+                {generatedRecipe.steps.map((step, idx) => (
                   <View key={idx} style={styles.step}>
                     <View style={[styles.stepNum, { backgroundColor: palette.primary }]}>
                       <AppText style={{ color: palette.primaryContrast, fontWeight: '700', fontSize: 13 }}>
@@ -468,13 +575,13 @@ export function SuggestionsScreen({ navigation, route }: Props) {
             ) : null}
 
             <AppText variant="caption" style={styles.disclaimer}>
-              {generate.data.nutrition_disclaimer || NUTRITION_DISCLAIMER}
+              {generatedRecipe.nutrition_disclaimer || NUTRITION_DISCLAIMER}
             </AppText>
 
             {missingIngredients.length > 0 ? (
               <PrimaryButton
                 title={bg.suggestions.addMissingToShopping}
-                variant="ghost"
+                variant="secondary"
                 loading={isAddingMany}
                 disabled={isAddingMany}
                 onPress={handleAddMissingToShopping}
@@ -488,11 +595,11 @@ export function SuggestionsScreen({ navigation, route }: Props) {
               loading={isDeducting}
               disabled={isDeducting || isRecipeUnsafe}
               onPress={() =>
-                startCooking(generate.data!.ingredients, {
-                  id: generate.data!.id,
-                  title: generate.data!.title,
-                  servings: generate.data!.servings,
-                  nutrition_per_100g: generate.data!.nutrition_per_100g,
+                startCooking(generatedRecipe.ingredients, {
+                  id: generatedRecipe.id,
+                  title: generatedRecipe.title,
+                  servings: generatedRecipe.servings,
+                  nutrition_per_100g: generatedRecipe.nutrition_per_100g,
                 })
               }
               style={{ marginTop: spacing.md }}
@@ -500,8 +607,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
             <PrimaryButton
               title={bg.suggestions.regenerate}
               variant="ghost"
-              loading={generate.isPending}
-              disabled={!canGenerate}
+              disabled={!canGenerate || generation.busy}
               onPress={() => handleGenerate({ forceRefresh: true })}
               style={{ marginTop: spacing.sm }}
             />
@@ -511,18 +617,54 @@ export function SuggestionsScreen({ navigation, route }: Props) {
         <PremiumCtaCard
           onExplore={() => navigation.getParent()?.navigate('Paywall' as never)}
         />
+        </ScrollView>
+        <View style={[styles.dock, { bottom: dockBottom, backgroundColor: palette.background }]}>
+          <LinearGradient
+            pointerEvents="none"
+            colors={[`${palette.background}00`, palette.background]}
+            style={styles.dockFade}
+          />
+          {blockMessage ? (
+            <AppText variant="caption" style={[styles.blockMessage, { color: palette.danger }]}>
+              {blockMessage}
+            </AppText>
+          ) : null}
+          <RecipeGenerationButton
+            title={bg.suggestions.generate}
+            busyLabel={generation.message}
+            busy={generation.busy}
+            progress={generation.progress}
+            disabled={!canGenerate || generation.busy}
+            onPress={() => handleGenerate()}
+            style={styles.generateButton}
+          />
+        </View>
       </View>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { marginTop: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxxl },
-  header: { gap: spacing.xs, marginBottom: spacing.xs },
-  dietServingsRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md, marginTop: spacing.md },
-  servingsInput: { width: 88, marginTop: 0 },
+  flex: { flex: 1 },
+  content: { gap: spacing.xxl, paddingBottom: spacing.xxxl },
+  dock: { position: 'absolute', left: 0, right: 0 },
+  dockFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: -spacing.xxxl,
+    height: spacing.xxxl,
+  },
+  generateButton: { minHeight: 56 },
+  blockMessage: { marginBottom: spacing.sm, textAlign: 'center' },
   familyHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   recipeHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  favoriteButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   recipeNutrition: { marginTop: spacing.md },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
   profileChoice: { alignItems: 'center', gap: spacing.xs, minWidth: 56, minHeight: 76 },

@@ -8,6 +8,7 @@ import {
 } from '@/features/preferences/mealPreferences';
 
 export type OnboardingPreferences = {
+  displayName: string;
   goals: string[];
   dietTags: string[];
   allergens: string[];
@@ -18,6 +19,7 @@ export type OnboardingPreferences = {
 type OnboardingState = OnboardingPreferences & {
   completed: boolean;
   prefsSynced: boolean;
+  setDisplayName: (displayName: string) => void;
   setGoals: (goals: string[]) => void;
   setDietTags: (tags: string[]) => void;
   setAllergens: (allergens: string[]) => void;
@@ -30,6 +32,7 @@ type OnboardingState = OnboardingPreferences & {
 };
 
 const defaultPrefs: OnboardingPreferences = {
+  displayName: '',
   goals: ['save_money'],
   dietTags: [],
   allergens: [],
@@ -43,6 +46,7 @@ export const useOnboardingStore = create<OnboardingState>()(
       ...defaultPrefs,
       completed: false,
       prefsSynced: false,
+      setDisplayName: (displayName) => set({ displayName }),
       setGoals: (goals) => set({ goals }),
       setDietTags: (dietTags) => set({ dietTags }),
       setAllergens: (allergens) => set({ allergens }),
@@ -52,8 +56,8 @@ export const useOnboardingStore = create<OnboardingState>()(
       setPrefsSynced: (v) => set({ prefsSynced: v }),
       reset: () => set({ ...defaultPrefs, completed: false, prefsSynced: false }),
       getPreferencesPayload: () => {
-        const { goals, dietTags, allergens, householdSize, mealPreferences } = get();
-        return { goals, dietTags, allergens, householdSize, mealPreferences };
+        const { displayName, goals, dietTags, allergens, householdSize, mealPreferences } = get();
+        return { displayName, goals, dietTags, allergens, householdSize, mealPreferences };
       },
     }),
     {

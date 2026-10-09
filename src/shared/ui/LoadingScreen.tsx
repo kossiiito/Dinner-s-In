@@ -36,11 +36,11 @@ export function LoadingScreen({ onArtworkReady }: LoadingScreenProps) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: SPLASH_BACKGROUND },
-  // Keep the complete portrait artwork inside the available viewport. The
-  // matching terracotta background fills any aspect-ratio differences.
-  artwork: StyleSheet.absoluteFillObject,
+  // Fit the whole poster to the screen. An absolute fill can paint the
+  // 1024×2215 source at its intrinsic size and clip the title.
+  artwork: { width: '100%', height: '100%' },
   spinnerWrap: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'flex-end',
     // Clears the gesture bar / home indicator without needing safe-area insets,

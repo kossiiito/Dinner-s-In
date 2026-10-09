@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react';
-import { Alert } from 'react-native';
 
 import { useNutritionLogs } from '@/features/nutrition/hooks/useNutritionLogs';
 import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
@@ -8,6 +7,7 @@ import { planRecipeDeductions } from '@/features/pantry/utils/deductRecipeIngred
 import type { MealRecipe, RecipeIngredient } from '@/features/suggestions/hooks/useSuggestionsQuery';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { bg } from '@/shared/i18n/strings';
+import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 
 /** Rough cooked-meal portion used to estimate macros from per-100g nutrition data. */
 const ESTIMATED_GRAMS_PER_SERVING = 350;
@@ -47,7 +47,10 @@ export function useStartCooking() {
       const { actions, skipped } = planRecipeDeductions(pantryItems, ingredients);
 
       if (actions.length === 0) {
-        Alert.alert(bg.suggestions.startCookingTitle, bg.suggestions.startCookingNothing);
+        showAppDialog({
+          title: bg.suggestions.startCookingTitle,
+          message: bg.suggestions.startCookingNothing,
+        });
         return;
       }
 
@@ -66,17 +69,19 @@ export function useStartCooking() {
 
       const deductedNames = actions.map((a) => a.name);
       if (skipped.length > 0) {
-        Alert.alert(
-          bg.suggestions.startCookingTitle,
-          bg.suggestions.startCookingPartial.replace('{names}', skipped.join(', ')) +
+        showAppDialog({
+          title: bg.suggestions.startCookingTitle,
+          message:
+            bg.suggestions.startCookingPartial.replace('{names}', skipped.join(', ')) +
             mealLoggedSuffix,
-        );
+        });
       } else {
-        Alert.alert(
-          bg.suggestions.startCookingTitle,
-          bg.suggestions.startCookingSuccess.replace('{count}', String(deductedNames.length)) +
+        showAppDialog({
+          title: bg.suggestions.startCookingTitle,
+          message:
+            bg.suggestions.startCookingSuccess.replace('{count}', String(deductedNames.length)) +
             mealLoggedSuffix,
-        );
+        });
       }
       void recordFreemiumAction('start_cooking');
     },
@@ -87,16 +92,21 @@ export function useStartCooking() {
     (ingredients: RecipeIngredient[], recipe?: CookRecipeContext) => {
       if (ingredients.length === 0) return;
 
-      Alert.alert(bg.suggestions.startCookingTitle, bg.suggestions.startCookingConfirm, [
-        { text: bg.pantry.cancel, style: 'cancel' },
-        {
-          text: bg.suggestions.startCooking,
-          onPress: () => {
-            setIsDeducting(true);
-            void applyDeductions(ingredients, recipe).finally(() => setIsDeducting(false));
+      showAppDialog({
+        title: bg.suggestions.startCookingTitle,
+        message: bg.suggestions.startCookingConfirm,
+        actions: [
+          { label: bg.pantry.cancel, tone: 'cancel' },
+          {
+            label: bg.suggestions.startCooking,
+            tone: 'primary',
+            onPress: () => {
+              setIsDeducting(true);
+              void applyDeductions(ingredients, recipe).finally(() => setIsDeducting(false));
+            },
           },
-        },
-      ]);
+        ],
+      });
     },
     [applyDeductions],
   );

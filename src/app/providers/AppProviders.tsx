@@ -9,6 +9,7 @@ import { getBillingService } from '@/services/billing';
 import { createAppQueryClient } from '@/shared/api/queryClient';
 import { prewarmInterstitialAds } from '@/shared/ads/interstitialAds';
 import { ThemeProvider } from '@/shared/theme/ThemeProvider';
+import { AppDialogHost } from '@/shared/ui/dialog/AppDialogHost';
 
 import { RootNavigator } from '../navigation/RootNavigator';
 
@@ -64,6 +65,7 @@ export function AppProviders() {
           <AuthQueryCacheBootstrap client={client} />
           <PreferencesSyncBootstrap />
           <RootNavigator />
+          <AppDialogHost />
         </SafeAreaProvider>
       </ThemeProvider>
     </QueryClientProvider>

@@ -9,6 +9,7 @@ import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from './AppText';
 
 type Props = {
+  title?: string;
   subtitle?: string;
   showBack?: boolean;
   onBack?: () => void;
@@ -17,15 +18,14 @@ type Props = {
 };
 
 /**
- * Minimal screen header: only renders a back button (when applicable) and an
- * optional concise context. Page-name titles are intentionally omitted —
- * the bottom tab bar and More menu already communicate where the user is.
+ * Back control plus the screen name for pushed routes. Tab screens omit this
+ * title because the tab bar already names them.
  */
-export function ScreenHeader({ subtitle, showBack = false, onBack, right, style }: Props) {
+export function ScreenHeader({ title, subtitle, showBack = false, onBack, right, style }: Props) {
   const navigation = useNavigation();
   const { palette } = useAppTheme();
 
-  if (!showBack && !subtitle && !right) {
+  if (!showBack && !title && !subtitle && !right) {
     return null;
   }
 
@@ -47,9 +47,10 @@ export function ScreenHeader({ subtitle, showBack = false, onBack, right, style 
           <Ionicons name="chevron-back" size={24} color={palette.text} />
         </Pressable>
       ) : null}
-      {subtitle ? (
+      {title || subtitle ? (
         <View style={styles.textWrap}>
-          <AppText variant="caption">{subtitle}</AppText>
+          {title ? <AppText variant="subtitle">{title}</AppText> : null}
+          {subtitle ? <AppText variant="caption">{subtitle}</AppText> : null}
         </View>
       ) : (
         <View style={styles.spacer} />

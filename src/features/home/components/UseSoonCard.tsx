@@ -1,13 +1,12 @@
-import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { PantryItem } from '@/features/pantry/state/pantryStore';
-import { getUseSoonItems } from '@/features/pantry/utils/useSoonItems';
 import { getPantryItemEmoji } from '@/features/pantry/utils/pantryItemEmoji';
+import { getUseSoonItems } from '@/features/pantry/utils/useSoonItems';
 import { bg } from '@/shared/i18n/strings';
-import { radius, spacing } from '@/shared/theme/spacing';
 import { cardShadow } from '@/shared/theme/shadows';
+import { radius, spacing } from '@/shared/theme/spacing';
 import { typography } from '@/shared/theme/typography';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
@@ -16,6 +15,8 @@ type Props = {
   items: PantryItem[];
   onPress: () => void;
 };
+
+const PREVIEW_COUNT = 4;
 
 function daysUntil(isoDate: string): number {
   const now = new Date();
@@ -34,110 +35,143 @@ function formatExpiryLabel(isoDate: string): string {
 
 export function UseSoonCard({ items, onPress }: Props) {
   const { palette, scheme } = useAppTheme();
+  const [expanded, setExpanded] = useState(false);
 
   const useSoonItems = useMemo(() => getUseSoonItems(items), [items]);
   if (useSoonItems.length === 0) return null;
 
-  const preview = useSoonItems.slice(0, 4);
-  const extraCount = useSoonItems.length - preview.length;
+  const hiddenCount = Math.max(0, useSoonItems.length - PREVIEW_COUNT);
+  const visible = expanded ? useSoonItems : useSoonItems.slice(0, PREVIEW_COUNT);
 
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      style={({ pressed }) => [
+    <View
+      style={[
         styles.card,
         cardShadow(scheme),
-        {
-          backgroundColor: palette.surface,
-          borderColor: palette.danger,
-          opacity: pressed ? 0.92 : 1,
-        },
+        { backgroundColor: palette.surface, borderColor: palette.border },
       ]}
     >
-      <View style={[styles.iconWrap, { backgroundColor: `${palette.danger}18` }]}>
-        <Ionicons name="time-outline" size={24} color={palette.danger} />
-      </View>
-
-      <View style={styles.textCol}>
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={bg.home.useSoonSub.replace('{count}', String(useSoonItems.length))}
+        style={({ pressed }) => [styles.header, { opacity: pressed ? 0.92 : 1 }]}
+      >
         <AppText variant="subtitle" style={styles.title}>
           {bg.home.useSoonTitle}
         </AppText>
-        <AppText variant="muted" style={styles.subtitle}>
-          {bg.home.useSoonSub.replace('{count}', String(useSoonItems.length))}
-        </AppText>
-        <View style={styles.itemList}>
-          {preview.map((item) => (
-            <View key={item.id} style={styles.itemRow}>
+        <View style={[styles.countBadge, { backgroundColor: palette.warningSurface }]}>
+          <AppText variant="caption" style={[styles.countText, { color: palette.warningText }]}>
+            {`${useSoonItems.length} ${bg.home.items}`}
+          </AppText>
+        </View>
+      </Pressable>
+
+      <AppText variant="muted" style={styles.subtitle}>
+        {bg.home.useSoonSub.replace('{count}', String(useSoonItems.length))}
+      </AppText>
+
+      <View style={styles.itemList}>
+        {visible.map((item, index) => (
+          <View key={item.id}>
+            {index > 0 ? <View style={[styles.divider, { backgroundColor: palette.border }]} /> : null}
+            <View style={styles.itemRow}>
               <AppText style={styles.itemEmoji}>{getPantryItemEmoji(item)}</AppText>
-              <AppText variant="muted" style={styles.itemName} numberOfLines={1}>
+              <AppText style={[styles.itemName, { color: palette.text }]} numberOfLines={1}>
                 {item.name}
               </AppText>
-              <AppText variant="caption" style={{ color: palette.danger }}>
-                {formatExpiryLabel(item.estimatedExpiresAt!)}
-              </AppText>
+              <View style={[styles.expiryBadge, { backgroundColor: palette.warningSurface }]}>
+                <AppText variant="caption" style={[styles.expiryText, { color: palette.warningText }]}>
+                  {formatExpiryLabel(item.estimatedExpiresAt!)}
+                </AppText>
+              </View>
             </View>
-          ))}
-          {extraCount > 0 ? (
-            <AppText variant="caption" style={{ color: palette.textMuted }}>
-              {bg.home.useSoonMore.replace('{count}', String(extraCount))}
-            </AppText>
-          ) : null}
-        </View>
-        <AppText variant="label" style={{ color: palette.primary, marginTop: spacing.xs }}>
-          {bg.home.useSoonCta}
-        </AppText>
+          </View>
+        ))}
       </View>
-    </Pressable>
+
+      {hiddenCount > 0 && !expanded ? (
+        <Pressable
+          onPress={() => setExpanded(true)}
+          accessibilityRole="button"
+          accessibilityLabel={bg.home.useSoonMore.replace('{count}', String(hiddenCount))}
+          style={({ pressed }) => [styles.moreBtn, { opacity: pressed ? 0.7 : 1 }]}
+        >
+          <AppText variant="label" style={{ color: palette.primary }}>
+            {bg.home.useSoonMore.replace('{count}', String(hiddenCount))}
+          </AppText>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.md,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     borderWidth: 1,
     padding: spacing.lg,
+    gap: spacing.sm,
   },
-  iconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  textCol: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  title: {
-    ...typography.subtitle,
-    fontWeight: '700',
-  },
-  subtitle: {
-    ...typography.caption,
-  },
-  itemList: {
-    marginTop: spacing.sm,
-    gap: spacing.xs,
-  },
-  itemRow: {
+  header: {
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
+  title: {
+    ...typography.subtitle,
+    fontWeight: '700',
+    flex: 1,
+  },
+  countBadge: {
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+  },
+  countText: {
+    fontWeight: '600',
+  },
+  subtitle: {
+    ...typography.caption,
+  },
+  itemList: {
+    marginTop: spacing.xs,
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 28,
+  },
+  itemRow: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
   itemEmoji: {
-    width: 24,
-    fontSize: 18,
-    lineHeight: 22,
+    width: 20,
+    fontSize: 16,
+    lineHeight: 20,
     textAlign: 'center',
   },
   itemName: {
     flex: 1,
-    ...typography.caption,
+    ...typography.meta,
+    fontWeight: '500',
+  },
+  expiryBadge: {
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xxs,
+  },
+  expiryText: {
+    fontWeight: '600',
+    textTransform: 'capitalize',
+  },
+  moreBtn: {
+    minHeight: 44,
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
   },
 });

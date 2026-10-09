@@ -104,7 +104,7 @@ export function DeleteAccountModal({ visible, onClose, onConfirm, busy, error }:
             <View style={styles.actions}>
               <PrimaryButton
                 title={bg.settings.deleteModalCancel}
-                variant="ghost"
+                variant="secondary"
                 onPress={handleClose}
                 disabled={busy}
                 style={styles.actionBtn}

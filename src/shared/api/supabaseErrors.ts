@@ -28,6 +28,84 @@ export function getSupabaseConfigError(): string | null {
   return null;
 }
 
+type EdgeResponseLike = {
+  json: () => Promise<unknown>;
+  text?: () => Promise<string>;
+  clone?: () => EdgeResponseLike;
+};
+
+function isEdgeResponseLike(value: unknown): value is EdgeResponseLike {
+  return Boolean(value && typeof value === 'object' && typeof (value as EdgeResponseLike).json === 'function');
+}
+
+function messageFromEdgeBody(body: unknown): string | null {
+  if (typeof body === 'string' && body.trim()) return body.trim();
+  if (!body || typeof body !== 'object') return null;
+  const record = body as { error?: unknown; message?: unknown };
+  if (typeof record.error === 'string' && record.error.trim()) return record.error;
+  if (typeof record.message === 'string' && record.message.trim()) return record.message;
+  return null;
+}
+
+/**
+ * Reads an Edge Function error body.
+ * React Native's fetch Response often fails `instanceof Response`, and `clone()`
+ * throws on some devices, which otherwise hides quota and validation codes.
+ */
+async function readEdgeResponseBody(response: EdgeResponseLike): Promise<unknown> {
+  const sources: EdgeResponseLike[] = [];
+  if (typeof response.clone === 'function') {
+    try {
+      sources.push(response.clone());
+    } catch {
+      // clone() is missing or broken on some React Native fetch implementations.
+    }
+  }
+  sources.push(response);
+
+  for (const source of sources) {
+    try {
+      return await source.json();
+    } catch {
+      // Body was not JSON, or this copy was already consumed.
+    }
+    if (typeof source.text !== 'function') continue;
+    try {
+      const text = await source.text();
+      if (!text.trim()) continue;
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        return text;
+      }
+    } catch {
+      // This copy of the body is already consumed.
+    }
+  }
+  return null;
+}
+
+/** Prefer a structured function error over the generic supabase-js status message. */
+export async function readEdgeFunctionErrorMessage(
+  error: unknown,
+  data: unknown,
+  fallback: string,
+): Promise<string> {
+  const dataMessage = messageFromEdgeBody(data);
+  if (dataMessage) return dataMessage;
+
+  if (error && typeof error === 'object') {
+    const fnError = error as { message?: string; context?: unknown };
+    if (isEdgeResponseLike(fnError.context)) {
+      const bodyMessage = messageFromEdgeBody(await readEdgeResponseBody(fnError.context));
+      if (bodyMessage) return bodyMessage;
+    }
+    if (fnError.message) return fnError.message;
+  }
+
+  return fallback;
+}
+
 /** Map opaque RN fetch failures to actionable Supabase guidance. */
 export function formatSupabaseNetworkError(error: unknown): string {
   const configError = getSupabaseConfigError();

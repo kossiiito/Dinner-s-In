@@ -4,13 +4,22 @@ import { ColorScheme } from './colors';
 import { palettes } from './colors';
 
 export function cardShadow(scheme: ColorScheme): ViewStyle {
-  const opacity = palettes[scheme].cardShadowOpacity;
+  if (scheme === 'light') {
+    return {
+      shadowColor: '#1A1008',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.04,
+      shadowRadius: 12,
+      elevation: 2,
+    };
+  }
+
   return {
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: opacity,
+    shadowOpacity: palettes.dark.cardShadowOpacity,
     shadowRadius: 24,
-    elevation: scheme === 'light' ? 4 : 8,
+    elevation: 8,
   };
 }
 

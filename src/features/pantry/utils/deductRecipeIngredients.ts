@@ -60,13 +60,15 @@ export function planRecipeDeductions(
       ingredient.name,
     );
 
+    const recipeAmount = Number.isFinite(ingredient.amount) ? ingredient.amount : 0;
+    if (recipeAmount <= 0) continue;
+
     if (!match) {
       skipped.push(ingredient.name);
       continue;
     }
 
     consumedIds.add(match.id);
-    const recipeAmount = Number.isFinite(ingredient.amount) ? ingredient.amount : 0;
 
     if (match.quantity == null) {
       actions.push({ pantryItemId: match.id, action: 'remove', name: match.name });

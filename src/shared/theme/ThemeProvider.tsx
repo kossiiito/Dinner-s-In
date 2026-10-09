@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useMemo } from 'react';
-import { useColorScheme } from 'react-native';
+import { useColorScheme, type ColorSchemeName } from 'react-native';
 
 import { useSettingsStore } from '../storage/settingsStore';
 import { ColorScheme, navigationTheme, palettes } from './colors';
@@ -14,7 +14,7 @@ type ThemeContextValue = {
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
-function resolveScheme(pref: 'system' | 'light' | 'dark', system: ColorScheme | null | undefined): ColorScheme {
+function resolveScheme(pref: 'system' | 'light' | 'dark', system: ColorSchemeName): ColorScheme {
   if (pref === 'light' || pref === 'dark') return pref;
   return system === 'dark' ? 'dark' : 'light';
 }

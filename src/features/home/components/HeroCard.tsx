@@ -18,73 +18,63 @@ export function HeroCard({ onSeeSuggestions }: Props) {
   const { palette, scheme } = useAppTheme();
 
   return (
-    <View style={[styles.wrap, heroShadow(scheme)]}>
-      <LinearGradient
-        colors={[palette.heroGradientStart, palette.heroGradientMid, palette.heroGradientEnd]}
-        locations={[0, 0.45, 1]}
-        start={{ x: 0.5, y: 1 }}
-        end={{ x: 0.5, y: 0 }}
-        style={styles.gradient}
-      >
-        <View style={styles.content}>
-          <AppText style={styles.heroTitle}>{bg.home.hero}</AppText>
-        </View>
+    <LinearGradient
+      colors={[palette.heroGradientStart, palette.heroGradientMid, palette.heroGradientEnd]}
+      locations={[0, 0.55, 1]}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={[styles.wrap, heroShadow(scheme)]}
+    >
+      <View style={styles.content}>
+        <AppText style={styles.heroTitle}>{bg.home.hero}</AppText>
+      </View>
 
-        <Pressable
-          onPress={onSeeSuggestions}
-          style={({ pressed }) => [
-            styles.ctaWrap,
-            { opacity: pressed ? 0.92 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] },
-          ]}
-        >
-          <LinearGradient
-            colors={[palette.brassLight, palette.brassMid, palette.brassDark]}
-            locations={[0, 0.45, 1]}
-            start={{ x: 0.5, y: 0 }}
-            end={{ x: 0.5, y: 1 }}
-            style={styles.cta}
-          >
-            <Ionicons name="sparkles" size={16} color="#FFFFFF" />
-            <AppText style={styles.ctaText}>{bg.home.ctaSuggestions}</AppText>
-          </LinearGradient>
-        </Pressable>
-      </LinearGradient>
-    </View>
+      <Pressable
+        onPress={onSeeSuggestions}
+        accessibilityRole="button"
+        accessibilityLabel={bg.home.ctaSuggestions}
+        style={({ pressed }) => [
+          styles.cta,
+          {
+            backgroundColor: '#FFFFFF',
+            opacity: pressed ? 0.92 : 1,
+            transform: [{ scale: pressed ? 0.98 : 1 }],
+          },
+        ]}
+      >
+        <Ionicons name="sparkles" size={16} color={palette.primary} />
+        <AppText style={[styles.ctaText, { color: palette.primary }]}>{bg.home.ctaSuggestions}</AppText>
+      </Pressable>
+    </LinearGradient>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: {
-    borderRadius: radius.xxl,
+    borderRadius: radius.lg,
     overflow: 'hidden',
-  },
-  gradient: {
     padding: spacing.xl,
-    position: 'relative',
   },
   content: {
     alignItems: 'center',
-    gap: spacing.sm,
   },
   heroTitle: {
     ...typography.hero,
     color: '#FFFFFF',
     textAlign: 'center',
   },
-  ctaWrap: {
-    marginTop: spacing.xl,
-  },
   cta: {
+    marginTop: spacing.xl,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
     borderRadius: radius.pill,
-    paddingVertical: spacing.md + 2,
-    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
   },
   ctaText: {
     ...typography.button,
-    color: '#FFFFFF',
   },
 });

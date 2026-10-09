@@ -1,5 +1,6 @@
+import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
-import { Linking, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 
 import { MIN_PASSWORD_LENGTH, useAuthActions } from '@/features/auth/hooks/useAuthActions';
@@ -19,7 +20,8 @@ import {
 import { env } from '@/shared/api/env';
 import { bg } from '@/shared/i18n/strings';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
-import { spacing } from '@/shared/theme/spacing';
+import { subtleShadow } from '@/shared/theme/shadows';
+import { radius, spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
 import { Badge } from '@/shared/ui/Badge';
@@ -32,15 +34,105 @@ function open(url: string) {
   void Linking.openURL(url);
 }
 
+const CHEVRON_COLOR = '#9CA3AF';
+
 function SectionLabel({ children }: { children: string }) {
   const { palette } = useAppTheme();
   return (
     <AppText
-      variant="label"
-      style={{ color: palette.textMuted, textTransform: 'uppercase', letterSpacing: 0.6 }}
+      accessibilityRole="header"
+      variant="caption"
+      style={{
+        color: palette.textMuted,
+        fontSize: 12,
+        fontWeight: '600',
+        textTransform: 'uppercase',
+        letterSpacing: 1.2,
+        paddingHorizontal: spacing.xs,
+      }}
     >
       {children}
     </AppText>
+  );
+}
+
+function GroupedCard({ children }: { children: React.ReactNode }) {
+  const { palette, scheme } = useAppTheme();
+  return (
+    <View style={[styles.groupShadow, subtleShadow(scheme)]}>
+      <View style={[styles.group, { backgroundColor: palette.card, borderColor: palette.border }]}>
+        {children}
+      </View>
+    </View>
+  );
+}
+
+type SettingsRowProps = {
+  title: string;
+  subtitle?: string;
+  onPress: () => void;
+  icon?: React.ComponentProps<typeof Ionicons>['name'];
+  destructive?: boolean;
+  showChevron?: boolean;
+  disabled?: boolean;
+  external?: boolean;
+};
+
+function SettingsRow({
+  title,
+  subtitle,
+  onPress,
+  icon,
+  destructive = false,
+  showChevron = true,
+  disabled = false,
+  external = false,
+}: SettingsRowProps) {
+  const { palette, scheme } = useAppTheme();
+  const titleColor = destructive ? palette.danger : palette.text;
+  const pressedColor = scheme === 'dark' ? 'rgba(255,255,255,0.08)' : palette.cream;
+
+  return (
+    <Pressable
+      accessibilityRole={external ? 'link' : 'button'}
+      accessibilityLabel={subtitle ? `${title}. ${subtitle}` : title}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.row,
+        pressed && !disabled ? { backgroundColor: pressedColor } : null,
+        disabled ? styles.rowDisabled : null,
+      ]}
+    >
+      {icon ? <Ionicons name={icon} size={20} color={titleColor} /> : null}
+      <View style={styles.rowText}>
+        <AppText variant="body" style={[styles.rowTitle, { color: titleColor }]}>
+          {title}
+        </AppText>
+        {subtitle ? <AppText variant="caption">{subtitle}</AppText> : null}
+      </View>
+      {showChevron ? <Ionicons name="chevron-forward" size={18} color={CHEVRON_COLOR} /> : null}
+    </Pressable>
+  );
+}
+
+function InsetDivider() {
+  const { palette } = useAppTheme();
+  return <View style={[styles.divider, { backgroundColor: palette.border }]} />;
+}
+
+function GroupedRows({ rows }: { rows: Array<SettingsRowProps | false | null | undefined> }) {
+  const visible = rows.filter((row): row is SettingsRowProps => Boolean(row));
+  return (
+    <GroupedCard>
+      {visible.map((row, index) => (
+        <React.Fragment key={row.title}>
+          {index > 0 ? <InsetDivider /> : null}
+          <SettingsRow {...row} />
+        </React.Fragment>
+      ))}
+    </GroupedCard>
   );
 }
 
@@ -78,9 +170,11 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
   const { deleteAccount, isDeleting, error: deleteError, clearError } = useDeleteAccount();
 
   const [adPrivacyAvailable, setAdPrivacyAvailable] = useState(false);
-  const [adPrivacyMessage, setAdPrivacyMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(
-    null,
-  );
+  const [adPrivacyMessage, setAdPrivacyMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+    source: 'privacy' | 'reset';
+  } | null>(null);
 
   useEffect(() => {
     setAllergenText(allergens.join(', '));
@@ -115,7 +209,7 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
     setAdPrivacyMessage(null);
     void openAdsPrivacyOptionsForm().then((shown) => {
       if (!shown) {
-        setAdPrivacyMessage({ type: 'error', text: bg.settings.adPrivacyError });
+        setAdPrivacyMessage({ type: 'error', text: bg.settings.adPrivacyError, source: 'privacy' });
       }
     });
   };
@@ -124,8 +218,8 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
     void resetAdsConsentForTesting().then((done) => {
       setAdPrivacyMessage(
         done
-          ? { type: 'success', text: bg.settings.adPrivacyResetDevDone }
-          : { type: 'error', text: bg.settings.adPrivacyError },
+          ? { type: 'success', text: bg.settings.adPrivacyResetDevDone, source: 'reset' }
+          : { type: 'error', text: bg.settings.adPrivacyError, source: 'reset' },
       );
     });
   };
@@ -244,10 +338,11 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
               />
               <PrimaryButton
                 title={passwordBusy ? bg.settings.setPasswordSaving : 'Change password'}
-                variant="ghost"
+                variant="secondary"
                 loading={passwordBusy}
                 disabled={passwordBusy}
                 onPress={handleSetPassword}
+                style={{ borderWidth: 1, borderColor: palette.textMuted }}
               />
               {passwordMessage ? (
                 <AppText
@@ -286,8 +381,9 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
           />
           <PrimaryButton
             title={bg.common.cancel}
-            variant="ghost"
+            variant="secondary"
             disabled={isSyncing}
+            style={{ borderWidth: 1, borderColor: palette.textMuted, marginTop: spacing.md }}
             onPress={() => {
               setAllergenText(allergens.join(', '));
               setDraftMealPreferences(mealPreferences);
@@ -329,9 +425,9 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
 
         <PrimaryButton
           title={restoring ? bg.paywall.restoring : bg.settings.restore}
-          variant="ghost"
+          variant="secondary"
           onPress={handleRestore}
-          style={{ marginTop: spacing.md }}
+          style={{ borderWidth: 1, borderColor: palette.textMuted, marginTop: spacing.md }}
         />
 
         <Card style={{ marginTop: spacing.md }}>
@@ -378,69 +474,62 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
 
       <View style={styles.section}>
         <SectionLabel>{bg.settings.sectionLegal}</SectionLabel>
-        <Card>
-          <PrimaryButton title={bg.settings.privacy} variant="ghost" onPress={() => open(env.privacyUrl)} />
-          <PrimaryButton
-            title={bg.settings.terms}
-            variant="ghost"
-            onPress={() => open(env.termsUrl)}
-            style={{ marginTop: spacing.sm }}
-          />
-          {adPrivacyAvailable ? (
-            <>
-              <PrimaryButton
-                title={bg.settings.adPrivacy}
-                variant="ghost"
-                onPress={handleAdPrivacy}
-                style={{ marginTop: spacing.sm }}
-              />
-              <AppText variant="caption" style={{ marginTop: spacing.xs }}>
-                {bg.settings.adPrivacyHint}
-              </AppText>
-            </>
-          ) : null}
-          {__DEV__ && planTier !== 'premium' ? (
-            <PrimaryButton
-              title={bg.settings.adPrivacyResetDev}
-              variant="ghost"
-              onPress={handleResetAdConsent}
-              style={{ marginTop: spacing.sm }}
-            />
-          ) : null}
-          {adPrivacyMessage ? (
-            <AppText
-              variant="caption"
-              style={{
-                marginTop: spacing.sm,
-                color: adPrivacyMessage.type === 'error' ? palette.danger : palette.success,
-              }}
-            >
-              {adPrivacyMessage.text}
-            </AppText>
-          ) : null}
-        </Card>
+        <GroupedRows
+          rows={[
+            {
+              title: bg.settings.privacy,
+              onPress: () => open(env.privacyUrl),
+              external: true,
+            },
+            {
+              title: bg.settings.terms,
+              onPress: () => open(env.termsUrl),
+              external: true,
+            },
+            adPrivacyAvailable
+              ? {
+                  title: bg.settings.adPrivacy,
+                  subtitle: bg.settings.adPrivacyHint,
+                  onPress: handleAdPrivacy,
+                }
+              : null,
+          ]}
+        />
+        {adPrivacyMessage?.source === 'privacy' ? (
+          <AppText
+            variant="caption"
+            style={{ color: adPrivacyMessage.type === 'error' ? palette.danger : palette.success }}
+          >
+            {adPrivacyMessage.text}
+          </AppText>
+        ) : null}
       </View>
 
       {user ? (
         <>
-          <PrimaryButton title={bg.settings.signOut} variant="ghost" onPress={() => void signOut()} />
+          <GroupedCard>
+            <SettingsRow
+              title={bg.settings.signOut}
+              icon="log-out-outline"
+              showChevron={false}
+              onPress={() => void signOut()}
+            />
+          </GroupedCard>
 
           <View style={styles.section}>
             <SectionLabel>{bg.settings.sectionDanger}</SectionLabel>
-            <Card style={{ borderColor: palette.danger }}>
-              <AppText variant="caption" style={{ marginBottom: spacing.md }}>
-                {bg.settings.deleteAccountHint}
-              </AppText>
-              <PrimaryButton
+            <GroupedCard>
+              <SettingsRow
                 title={isDeleting ? bg.settings.deleteModalDeleting : bg.settings.deleteAccount}
-                variant="ghost"
-                icon="⚠️"
-                loading={isDeleting}
+                icon="trash-outline"
+                destructive
                 disabled={isDeleting}
                 onPress={openDeleteModal}
-                style={{ borderColor: palette.danger }}
               />
-            </Card>
+            </GroupedCard>
+            <AppText variant="caption" style={styles.footerNote}>
+              {bg.settings.deleteAccountHint}
+            </AppText>
           </View>
 
           <DeleteAccountModal
@@ -452,6 +541,30 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
           />
         </>
       ) : null}
+
+      {__DEV__ && planTier !== 'premium' ? (
+        <View style={styles.section}>
+          <View style={styles.devHeader}>
+            <SectionLabel>{bg.settings.sectionDeveloper}</SectionLabel>
+            <Badge label="DEV" />
+          </View>
+          <GroupedCard>
+            <SettingsRow
+              title={bg.settings.adPrivacyResetDev}
+              showChevron={false}
+              onPress={handleResetAdConsent}
+            />
+          </GroupedCard>
+          {adPrivacyMessage?.source === 'reset' ? (
+            <AppText
+              variant="caption"
+              style={{ color: adPrivacyMessage.type === 'error' ? palette.danger : palette.success }}
+            >
+              {adPrivacyMessage.text}
+            </AppText>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -460,6 +573,7 @@ const styles = StyleSheet.create({
   wrap: { gap: spacing.lg },
   section: { gap: spacing.sm },
   themeRow: {
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -472,4 +586,33 @@ const styles = StyleSheet.create({
   promoRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
   promoBtn: { marginTop: 0 },
   passwordBlock: { marginTop: spacing.md, gap: spacing.sm },
+  groupShadow: { borderRadius: radius.lg },
+  group: {
+    borderWidth: 1,
+    borderRadius: radius.lg,
+    overflow: 'hidden',
+  },
+  row: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    gap: spacing.md,
+  },
+  rowDisabled: { opacity: 0.5 },
+  rowText: { flex: 1, gap: spacing.xxs },
+  rowTitle: { fontWeight: '500' },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: spacing.lg,
+  },
+  footerNote: { paddingHorizontal: spacing.xs },
+  devHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
 });

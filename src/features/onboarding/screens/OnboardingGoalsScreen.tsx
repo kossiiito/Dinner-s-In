@@ -1,59 +1,80 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { RootStackParamList } from '@/app/navigation/types';
+import { OnboardingFrame } from '@/features/onboarding/components/OnboardingFrame';
+import { ONBOARDING_GOALS } from '@/features/onboarding/onboardingOptions';
 import { bg } from '@/shared/i18n/strings';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
-import { spacing } from '@/shared/theme/spacing';
+import { radius, spacing } from '@/shared/theme/spacing';
+import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
-import { Chip } from '@/shared/ui/Chip';
-import { PrimaryButton } from '@/shared/ui/PrimaryButton';
-import { ProgressBar } from '@/shared/ui/ProgressBar';
-import { Screen } from '@/shared/ui/Screen';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OnboardingGoals'>;
 
-const goals = [
-  { id: 'save_money', label: 'Save money', icon: '💰' },
-  { id: 'eat_healthier', label: 'Eat healthier', icon: '🥗' },
-  { id: 'reduce_waste', label: 'Reduce waste', icon: '♻️' },
-  { id: 'new_cuisines', label: 'Try new cuisines', icon: '🌍' },
-] as const;
-
 export function OnboardingGoalsScreen({ navigation }: Props) {
+  const { palette } = useAppTheme();
   const selected = useOnboardingStore((s) => s.goals);
   const setGoals = useOnboardingStore((s) => s.setGoals);
 
   function toggle(id: string) {
-    setGoals(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+    setGoals(selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]);
   }
 
   return (
-    <Screen scroll padded edges={['top', 'left', 'right', 'bottom']}>
-      <View style={styles.pad}>
-        <ProgressBar step={2} total={4} />
-        <AppText variant="caption">{bg.onboarding.step} 2/4</AppText>
-        <AppText variant="title">{bg.onboarding.goalsTitle}</AppText>
-        <AppText variant="muted">{bg.onboarding.goalsSub}</AppText>
-        <View style={styles.chips}>
-          {goals.map((g) => (
-            <Chip
-              key={g.id}
-              label={g.label}
-              icon={g.icon}
-              selected={selected.includes(g.id)}
-              onPress={() => toggle(g.id)}
-            />
-          ))}
-        </View>
-        <PrimaryButton title={bg.onboarding.next} variant="brass" onPress={() => navigation.navigate('OnboardingDiet')} />
+    <OnboardingFrame
+      step={2}
+      onBack={() => navigation.goBack()}
+      ctaTitle={bg.onboarding.next}
+      onContinue={() => navigation.navigate('OnboardingDiet')}
+    >
+      <AppText variant="title">{bg.onboarding.goalsTitle}</AppText>
+      <AppText variant="muted">{bg.onboarding.goalsSub}</AppText>
+      <View style={styles.grid}>
+        {ONBOARDING_GOALS.map((goal) => {
+          const active = selected.includes(goal.id);
+          return (
+            <Pressable
+              key={goal.id}
+              onPress={() => toggle(goal.id)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={goal.label}
+              style={({ pressed }) => [
+                styles.card,
+                {
+                  borderColor: active ? palette.primary : palette.border,
+                  backgroundColor: active ? palette.primaryMuted : palette.card,
+                  borderWidth: active ? 2 : 1,
+                  opacity: pressed ? 0.9 : 1,
+                  transform: [{ scale: pressed ? 0.98 : 1 }],
+                },
+              ]}
+            >
+              <AppText variant="title">{goal.icon}</AppText>
+              <AppText variant="label">{goal.label}</AppText>
+            </Pressable>
+          );
+        })}
       </View>
-    </Screen>
+    </OnboardingFrame>
   );
 }
 
 const styles = StyleSheet.create({
-  pad: { paddingVertical: spacing.xl, gap: spacing.md },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: spacing.md,
+  },
+  card: {
+    width: '48%',
+    minHeight: spacing.xxxl * 2 + spacing.xxl,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    justifyContent: 'center',
+    gap: spacing.sm,
+  },
 });

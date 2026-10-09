@@ -1,5 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import React from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
@@ -18,21 +17,18 @@ type Props = {
 export function PantrySummaryCard({ count, onAdd }: Props) {
   const { palette, scheme } = useAppTheme();
 
-  const countLabel =
-    count === 0
-      ? bg.home.emptyPantry
-      : `${count} ${bg.home.items}`;
+  const countLabel = count === 0 ? bg.home.emptyPantry : `${count} ${bg.home.items}`;
 
   return (
     <View
       style={[
         styles.card,
         cardShadow(scheme),
-        { backgroundColor: palette.surface, borderColor: palette.chipBorder },
+        { backgroundColor: palette.surface, borderColor: palette.border },
       ]}
     >
-      <View style={styles.iconWrap}>
-        <AppText style={styles.pantryEmoji}>🥫</AppText>
+      <View style={[styles.iconWrap, { backgroundColor: palette.primaryMuted }]}>
+        <Ionicons name="archive-outline" size={24} color={palette.primary} />
       </View>
 
       <View style={styles.textCol}>
@@ -49,22 +45,15 @@ export function PantrySummaryCard({ count, onAdd }: Props) {
         accessibilityRole="button"
         accessibilityLabel="Add item to pantry"
         style={({ pressed }) => [
-          styles.plusWrap,
-          cardShadow(scheme),
+          styles.plusBtn,
           {
+            backgroundColor: palette.primary,
             opacity: pressed ? 0.9 : 1,
             transform: [{ scale: pressed ? 0.95 : 1 }],
           },
         ]}
       >
-        <LinearGradient
-          colors={[palette.metallicStart, palette.metallicEnd]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.plusBtn}
-        >
-          <Ionicons name="add" size={22} color={palette.text} />
-        </LinearGradient>
+        <Ionicons name="add" size={22} color={palette.primaryContrast} />
       </Pressable>
     </View>
   );
@@ -75,24 +64,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.lg,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     borderWidth: 1,
     padding: spacing.lg,
   },
   iconWrap: {
-    width: 56,
-    height: 56,
+    width: 48,
+    height: 48,
+    borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  pantryEmoji: {
-    fontSize: 40,
-    lineHeight: 48,
   },
   textCol: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
+    gap: spacing.xs,
   },
   title: {
     ...typography.subtitle,
@@ -100,10 +86,6 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     ...typography.caption,
-  },
-  plusWrap: {
-    borderRadius: radius.pill,
-    overflow: 'hidden',
   },
   plusBtn: {
     width: 44,

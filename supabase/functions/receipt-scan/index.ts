@@ -19,8 +19,8 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-/** gpt-4o: stronger vision OCR than gpt-4o-mini, important for dense/small-print BG receipts; single call for extract + freshness. */
-const MODEL = 'gpt-4o';
+/** gpt-6-luna reads the receipt photo or PDF directly. reasoning_effort none keeps the budget on the JSON. */
+const MODEL = 'gpt-6-luna';
 
 type PlanTier = 'free' | 'premium';
 
@@ -419,8 +419,8 @@ async function callOpenAIExtract(fileBase64: string, mimeType: string): Promise<
           content: buildUserContent(fileBase64, mimeType),
         },
       ],
-      temperature: 0.1,
-      max_tokens: 4000,
+      reasoning_effort: 'none',
+      max_completion_tokens: 6000,
     }),
   });
 

@@ -1,0 +1,14 @@
+---
+description: Session and task handoff discipline
+alwaysApply: true
+---
+
+# Task Management
+
+- We work in isolated sessions: one feature/bug per chat.
+- Always check `ACTIVE_TASK.md` in the root directory for current task context and next steps.
+- When instructed to wrap up or hand off, update `ACTIVE_TASK.md` with:
+  1. Completed sub-tasks.
+  2. Important decisions or gotchas encountered.
+  3. The immediate next step for the next chat.
+- Keep `ACTIVE_TASK.md` under 50 lines. Do not store raw code blocks or historical logs in it.

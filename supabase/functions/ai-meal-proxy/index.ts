@@ -3,15 +3,57 @@
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
+import { z } from 'npm:zod@3.24.2';
+
+import {
+  assessPantryViability,
+  INSUFFICIENT_PANTRY_MESSAGE,
+  recommendPantryStaples,
+  type PantryViabilityOptions,
+} from './pantryViability.ts';
+import {
+  findCulinaryViolations,
+  normalizeIngredientList,
+  stripUnusedIngredients,
+} from './recipeNormalize.ts';
+import {
+  expandRestrictionTerms,
+  filterSafePantry,
+  normalizeRestrictionList,
+  parsePantryIngredients,
+  restrictNameList,
+  textContainsRestrictionTerm,
+  type PantryInput,
+} from './safePantry.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-idempotency-key',
 };
 
-const MODEL = 'gpt-5-nano';
-const MODEL_VERSION = 'gpt-5-nano';
-const PROMPT_VERSION = 'v2';
+const DEFAULT_RECIPE_MODEL = 'gpt-6-luna';
+const PROMPT_VERSION = 'v6';
+const OPENAI_TIMEOUT_MS = 20_000;
+const MAX_COMPLETION_TOKENS = 8000;
+
+function recipeModel(): string {
+  const configured = Deno.env.get('RECIPE_MODEL')?.trim();
+  return configured ? configured : DEFAULT_RECIPE_MODEL;
+}
+
+function recipeReasoningEffort(): 'none' | 'minimal' | 'low' | 'medium' | 'high' {
+  const configured = Deno.env.get('RECIPE_REASONING_EFFORT')?.trim().toLowerCase();
+  if (
+    configured === 'none' ||
+    configured === 'minimal' ||
+    configured === 'low' ||
+    configured === 'medium' ||
+    configured === 'high'
+  ) {
+    return configured;
+  }
+  return 'medium';
+}
 const NUTRITION_DISCLAIMER = 'Informational estimate only; not medical advice.';
 
 type PlanTier = 'free' | 'premium';
@@ -40,7 +82,13 @@ type RecipeBody = {
   title: string;
   minutes?: number;
   servings?: number;
-  ingredients: Array<{ name: string; amount: number; unit: string; from_pantry?: boolean }>;
+  ingredients: Array<{
+    name: string;
+    amount: number;
+    unit: string;
+    from_pantry?: boolean;
+    notes?: string | null;
+  }>;
   steps: string[];
   nutrition_disclaimer: string;
   nutrition_per_100g?: NutritionPer100g;
@@ -223,7 +271,7 @@ async function computeCacheKey(
   const prefs = JSON.stringify(normalizeValue(preferences));
   const kw = JSON.stringify([...keywords].sort());
   const excluded = JSON.stringify(excludedTitles.map((title) => title.toLowerCase()).sort());
-  const payload = `${normalizeIngredients(ingredients)}|${prefs}|${servings ?? ''}|${kw}|${pantryMode}|useSoon:${useSoonOnly}|excluded:${excluded}|${MODEL_VERSION}|${PROMPT_VERSION}`;
+  const payload = `${normalizeIngredients(ingredients)}|${prefs}|${servings ?? ''}|${kw}|${pantryMode}|useSoon:${useSoonOnly}|excluded:${excluded}|${recipeModel()}|${PROMPT_VERSION}`;
   return sha256(payload);
 }
 
@@ -238,13 +286,23 @@ function isValidRecipe(json: unknown): json is RecipeBody {
   );
 }
 
+function withNormalizedIngredients(parsed: unknown): unknown {
+  if (!parsed || typeof parsed !== 'object') return parsed;
+  const source = parsed as Record<string, unknown>;
+  if (!Array.isArray(source.ingredients)) return parsed;
+  return { ...source, ingredients: normalizeIngredientList(source.ingredients) };
+}
+
 function normalizeRecipe(json: unknown, requestedServings: number | undefined): RecipeBody | null {
-  if (!isValidRecipe(json)) return null;
-  const servings = sanitizeServings((json as RecipeBody).servings) ?? requestedServings;
+  if (!json || typeof json !== 'object') return null;
+  const source = json as Record<string, unknown>;
+  const candidate = { ...source, ingredients: normalizeIngredientList(source.ingredients) };
+  if (!isValidRecipe(candidate)) return null;
+  const servings = sanitizeServings(candidate.servings) ?? requestedServings;
   return {
-    ...json,
+    ...candidate,
     nutrition_disclaimer: NUTRITION_DISCLAIMER,
-    nutrition_per_100g: normalizeNutrition((json as RecipeBody).nutrition_per_100g),
+    nutrition_per_100g: normalizeNutrition(candidate.nutrition_per_100g),
     ...(servings ? { servings } : {}),
   };
 }
@@ -511,78 +569,49 @@ async function enforceQuota(
 const USE_SOON_INSTRUCTION =
   'USE-SOON MODE: The pantry list contains ONLY ingredients that expire within a few days. Prioritize using as many of them as possible so they are not wasted. The recipe should center on these expiring items.';
 
+const STRICT_PANTRY_GUARD =
+  'Strict Pantry Mode: Use ONLY ingredients from the provided safe pantry list. Do not introduce any external ingredients, sauces, or garnishes.';
+
+const CULINARY_RULES = `CULINARY RULES — HARD:
+- Every ingredient in "ingredients" MUST be used in "steps". Never list a phantom item such as unused water, an extra egg, or a garnish that the steps never touch.
+- Never mention a food in the title, steps, or a garnish unless that food is in "ingredients". No mint in the title unless mint is listed. No lemon zest unless lemon is listed.
+- If one ingredient is split across parts of the dish, state the portions in the ingredient "notes" and again in the steps. Do not invent a second copy of that ingredient.
+- "name" is the food only. Never put a cooking action, technique, time, temperature, or instruction in the name.
+- "notes" may only be a prep state or a portion split, such as "chopped", "for the salad", or "half for the patties". Sautéing, baking, simmering, and every other cooking action belong only in "steps".
+- Cucumbers and other fresh salad vegetables stay raw. NEVER bake, roast, or pan-fry a cucumber. A raw chopped vegetable mix is a salad, relish, or salsa — never a ragout or a stew.
+- Do not dump raw eggs or cold dairy into an overcrowded skillet of fried ground meat unless the dish is an intentional scramble or shakshuka.
+- Seasonings that are to taste use amount 0 and unit "". The app shows that as "To taste". Never put a literal 0 in the ingredient name.
+- Pluralize count nouns: "1 Egg" / "2 Eggs", "1 Lemon" / "2 Lemons".
+- Units must be one of: g, ml, tbsp, tsp, count. Do not use pounds, ounces, or cups.
+- "minutes" is preparation plus active cooking time.
+- "nutrition_per_100g" is a realistic estimate from the actual ingredient weights and typical macro densities of the finished dish. Do not return a static placeholder near 200 kcal and 14 g protein.`;
+
+function dietarySafetyDirective(terms: readonly string[]): string {
+  return (
+    'CRITICAL DIETARY SAFETY DIRECTIVE:\n' +
+    `The user strictly avoids / is allergic to: ${terms.join(', ')}.\n` +
+    'Under NO circumstances should you suggest, include, or substitute any of these forbidden items or their derivatives, even as common staples, garnishes, stocks, or cooking oils.'
+  );
+}
+
 const PANTRY_MODE_INSTRUCTIONS: Record<PantryMode, string> = {
   pantry_only:
-    'PANTRY MODE — "Only what I have": Every ingredient in the recipe MUST come from the provided pantry list (plus universal staples: water, salt, pepper, cooking oil). Do NOT include any ingredient the user would need to shop for. Set from_pantry to true for every ingredient. If the pantry is too limited for a great dish, keep the recipe simple rather than adding missing items.',
+    'PANTRY MODE — "Only what I have": Every ingredient MUST come from the provided pantry list. Do NOT invent a dish from seasonings, oils, water, sauces, broth, or aromatics alone (onion, garlic, ginger, chili, lemon, lime). One mild item such as a single onion or a head of lettuce is not a meal. A meal-capable food such as potatoes, eggs, rice, pasta, bread, or chicken may stand alone. If the pantry cannot make a real dish, set status to "insufficient_ingredients", write a short message, and list 2 to 4 recommended_staples (choose from eggs, rice, pasta, canned beans, potatoes, chicken; skip items already in the pantry or blocked by allergens or diet). For that status leave title "", minutes 0, servings 0, ingredients [], and steps []. If you can cook a real dish, set status to "success", fill the recipe, set from_pantry true on every ingredient, and leave message "" and recommended_staples [].',
   mainly_pantry:
     'PANTRY MODE — "Mainly what I have": Prefer using the provided pantry ingredients as the base of the recipe. You may add a small number of missing ingredients (ideally 3 or fewer) if they meaningfully improve the dish. Mark from_pantry accurately per ingredient — true for items in the pantry list, false for anything the user needs to buy.',
   shopping_trip:
     'PANTRY MODE — "I\'ll go shopping": The user plans to go grocery shopping and wants inspiration, not a pantry-clearing recipe. Intentionally design a recipe that mostly requires NEW ingredients the user does not currently have — treat the pantry list only as light flavor inspiration, using at most one or two pantry items if they fit naturally. Mark from_pantry accurately per ingredient (most should be false).',
 };
 
-/** BG + EN allergen keyword groups — mirrors client `allergenValidator.ts`. */
-const ALLERGEN_KEYWORDS: Record<string, string[]> = {
-  peanuts: ['peanut', 'peanuts', 'groundnut', 'фъстък', 'фъстъци'],
-  nuts: ['nut', 'nuts', 'almond', 'walnut', 'cashew', 'hazelnut', 'орех', 'орехи', 'бадем', 'лешник'],
-  gluten: ['gluten', 'wheat', 'flour', 'bread', 'pasta', 'глютен', 'пшеница', 'брашно', 'хляб'],
-  dairy: ['dairy', 'milk', 'cheese', 'butter', 'cream', 'yogurt', 'мляко', 'сирене', 'кашкавал', 'сметана'],
-  eggs: ['egg', 'eggs', 'яйце', 'яйца'],
-  fish: ['fish', 'salmon', 'tuna', 'cod', 'риба', 'сьомга', 'тон'],
-  shellfish: ['shellfish', 'shrimp', 'crab', 'lobster', 'mussel', 'скарид', 'рак', 'миди'],
-  soy: ['soy', 'soya', 'tofu', 'соя', 'тофу'],
-  sesame: ['sesame', 'tahini', 'сусам', 'тахини'],
-};
-
-const ALLERGEN_MIN_TERM = 3;
-
-function normalizeAllergenText(value: string): string {
-  return value
-    .toLowerCase()
-    .trim()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '');
-}
-
-function findAllergenCanonicalGroup(term: string): string | null {
-  const norm = normalizeAllergenText(term);
-  for (const [group, synonyms] of Object.entries(ALLERGEN_KEYWORDS)) {
-    if (norm.includes(group) || group.includes(norm)) return group;
-    for (const synonym of synonyms) {
-      const synNorm = normalizeAllergenText(synonym);
-      if (norm.includes(synNorm) || synNorm.includes(norm)) return group;
-    }
-  }
-  return null;
-}
-
-function expandAllergenTerms(restriction: string): string[] {
-  const norm = normalizeAllergenText(restriction);
-  if (!norm) return [];
-  const terms = new Set<string>([norm]);
-  const group = findAllergenCanonicalGroup(norm);
-  if (group) {
-    terms.add(group);
-    for (const synonym of ALLERGEN_KEYWORDS[group]) terms.add(normalizeAllergenText(synonym));
-  }
-  return Array.from(terms).filter((t) => t.length >= ALLERGEN_MIN_TERM || t.length === norm.length);
-}
-
-function allergenTermsMatch(text: string, term: string): boolean {
-  if (!text || !term) return false;
-  if (term.length < ALLERGEN_MIN_TERM) return text === term || text.split(/\s+/).includes(term);
-  return text.includes(term);
-}
-
 function findAllergenViolations(ingredients: string[], restrictions: string[]): string[] {
   if (restrictions.length === 0 || ingredients.length === 0) return [];
-  const uniqueRestrictions = dedupeStrings(restrictions);
+  const uniqueRestrictions = normalizeRestrictionList(restrictions);
   const violations: string[] = [];
   for (const rawIngredient of ingredients) {
-    const ingredient = normalizeAllergenText(rawIngredient);
-    if (!ingredient) continue;
+    if (!rawIngredient.trim()) continue;
     for (const restriction of uniqueRestrictions) {
-      const matched = expandAllergenTerms(restriction).some((term) =>
-        allergenTermsMatch(ingredient, term),
+      const matched = expandRestrictionTerms(restriction).some((term) =>
+        textContainsRestrictionTerm(rawIngredient, term),
       );
       if (matched) {
         violations.push(`${restriction} → ${rawIngredient}`);
@@ -601,11 +630,263 @@ function recipeAllergenTextFields(recipe: RecipeBody): string[] {
   ].filter(Boolean);
 }
 
-function collectAllergenRestrictions(preferences: Record<string, unknown>): string[] {
-  const fromPrefs = dedupeStrings(preferences.allergens);
+function collectAvoidanceTerms(
+  preferences: Record<string, unknown>,
+  extraRestrictions: Record<string, unknown> = {},
+): string[] {
   const combined = preferences.combined_restrictions as CombinedRestrictions | undefined;
-  const fromCombined = dedupeStrings(combined?.allergens);
-  return dedupeStrings([...fromPrefs, ...fromCombined]);
+  return normalizeRestrictionList([
+    ...dedupeStrings(preferences.allergens),
+    ...dedupeStrings(preferences.excluded_ingredients),
+    ...dedupeStrings(combined?.allergens),
+    ...dedupeStrings(combined?.dislikes),
+    ...dedupeStrings(extraRestrictions.allergies ?? extraRestrictions.allergens),
+    ...dedupeStrings(extraRestrictions.dislikes),
+    ...dedupeStrings(extraRestrictions.excludedIngredients),
+  ]);
+}
+
+function logExcludedPantry(excluded: readonly PantryInput[]): void {
+  if (excluded.length === 0) return;
+  console.info(
+    'safePantry excluded',
+    excluded.map((item) => item.name),
+  );
+}
+
+type InsufficientIngredients = {
+  status: 'insufficient_ingredients';
+  message: string;
+  recommended_staples: string[];
+};
+
+type GeneratedMeal = { status: 'success'; recipe: RecipeBody } | InsufficientIngredients;
+
+function viabilityOptions(
+  preferences: Record<string, unknown>,
+  extraAllergens: string[] = [],
+  extraDiet: string[] = [],
+): PantryViabilityOptions {
+  const combined = preferences.combined_restrictions as CombinedRestrictions | undefined;
+  return {
+    dietTags: dedupeStrings([
+      ...dedupeStrings(preferences.diet),
+      ...dedupeStrings(combined?.diet_tags),
+      ...extraDiet,
+    ]),
+    allergens: dedupeStrings([
+      ...dedupeStrings(preferences.allergens),
+      ...dedupeStrings(combined?.allergens),
+      ...extraAllergens,
+    ]),
+  };
+}
+
+function insufficientFromPantry(
+  ingredients: string[],
+  options: PantryViabilityOptions,
+  avoidanceTerms: readonly string[] = [],
+): InsufficientIngredients {
+  const assessment = assessPantryViability(ingredients, options);
+  const recommended = assessment.viable
+    ? recommendPantryStaples(ingredients, options)
+    : assessment.recommended_staples;
+  return {
+    status: 'insufficient_ingredients',
+    message: assessment.viable ? INSUFFICIENT_PANTRY_MESSAGE : assessment.message,
+    recommended_staples: restrictNameList(recommended, avoidanceTerms),
+  };
+}
+
+function insufficientHttp(body: InsufficientIngredients): Response {
+  return new Response(JSON.stringify(body), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+function recipeIsViable(recipe: RecipeBody): boolean {
+  return assessPantryViability(recipe.ingredients.map((item) => item.name)).viable;
+}
+
+const pantryOnlyModelSchema = z
+  .object({
+    status: z.enum(['success', 'insufficient_ingredients']),
+    title: z.string(),
+    minutes: z.number(),
+    servings: z.number(),
+    ingredients: z.array(
+      z.object({
+        name: z.string(),
+        amount: z.number(),
+        unit: z.string(),
+        from_pantry: z.boolean(),
+        notes: z.string().nullable(),
+      }),
+    ),
+    steps: z.array(z.string()),
+    nutrition_disclaimer: z.string(),
+    nutrition_per_100g: z.object({
+      calories: z.number(),
+      protein_g: z.number(),
+      carbs_g: z.number(),
+      fat_g: z.number(),
+      fiber_g: z.number().optional(),
+      sugar_g: z.number().optional(),
+    }),
+    message: z.string().max(280),
+    recommended_staples: z.array(z.string()),
+  })
+  .superRefine((value, ctx) => {
+    if (value.status === 'success') {
+      if (!value.title.trim() || value.ingredients.length === 0 || value.steps.length === 0) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'success recipe is incomplete' });
+      }
+      return;
+    }
+    const message = value.message.trim();
+    if (message.length < 1 || message.length > 280) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'insufficient message is missing' });
+    }
+  });
+
+const RECIPE_INGREDIENT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    name: { type: 'string' },
+    amount: { type: 'number' },
+    unit: { type: 'string' },
+    from_pantry: { type: 'boolean' },
+    notes: { type: ['string', 'null'] },
+  },
+  required: ['name', 'amount', 'unit', 'from_pantry', 'notes'],
+} as const;
+
+const NUTRITION_RESPONSE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    calories: { type: 'number' },
+    protein_g: { type: 'number' },
+    carbs_g: { type: 'number' },
+    fat_g: { type: 'number' },
+    fiber_g: { type: 'number' },
+    sugar_g: { type: 'number' },
+  },
+  required: ['calories', 'protein_g', 'carbs_g', 'fat_g', 'fiber_g', 'sugar_g'],
+} as const;
+
+const PANTRY_ONLY_RESPONSE_FORMAT = {
+  type: 'json_schema',
+  json_schema: {
+    name: 'pantry_only_meal',
+    strict: true,
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        status: { type: 'string', enum: ['success', 'insufficient_ingredients'] },
+        title: { type: 'string' },
+        minutes: { type: 'integer' },
+        servings: { type: 'integer' },
+        ingredients: { type: 'array', items: RECIPE_INGREDIENT_SCHEMA },
+        steps: { type: 'array', items: { type: 'string' } },
+        nutrition_disclaimer: { type: 'string' },
+        nutrition_per_100g: NUTRITION_RESPONSE_SCHEMA,
+        message: { type: 'string' },
+        recommended_staples: { type: 'array', items: { type: 'string' } },
+      },
+      required: [
+        'status',
+        'title',
+        'minutes',
+        'servings',
+        'ingredients',
+        'steps',
+        'nutrition_disclaimer',
+        'nutrition_per_100g',
+        'message',
+        'recommended_staples',
+      ],
+    },
+  },
+};
+
+const RECIPE_RESPONSE_FORMAT = {
+  type: 'json_schema',
+  json_schema: {
+    name: 'meal_recipe',
+    strict: true,
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        title: { type: 'string' },
+        minutes: { type: 'integer' },
+        servings: { type: 'integer' },
+        ingredients: { type: 'array', items: RECIPE_INGREDIENT_SCHEMA },
+        steps: { type: 'array', items: { type: 'string' } },
+        nutrition_disclaimer: { type: 'string' },
+        nutrition_per_100g: NUTRITION_RESPONSE_SCHEMA,
+      },
+      required: [
+        'title',
+        'minutes',
+        'servings',
+        'ingredients',
+        'steps',
+        'nutrition_disclaimer',
+        'nutrition_per_100g',
+      ],
+    },
+  },
+};
+
+const recipeModelSchema = z.object({
+  title: z.string(),
+  minutes: z.number(),
+  servings: z.number(),
+  ingredients: z.array(
+    z.object({
+      name: z.string(),
+      amount: z.number(),
+      unit: z.string(),
+      from_pantry: z.boolean(),
+      notes: z.string().nullable(),
+    }),
+  ),
+  steps: z.array(z.string()),
+  nutrition_disclaimer: z.string(),
+  nutrition_per_100g: z.object({
+    calories: z.number(),
+    protein_g: z.number(),
+    carbs_g: z.number(),
+    fat_g: z.number(),
+    fiber_g: z.number().optional(),
+    sugar_g: z.number().optional(),
+  }),
+});
+
+function coercePantryOnlyModel(
+  value: z.infer<typeof pantryOnlyModelSchema>,
+  ingredients: string[],
+  options: PantryViabilityOptions,
+  requestedServings: number | undefined,
+  avoidanceTerms: readonly string[] = [],
+): GeneratedMeal {
+  if (value.status === 'insufficient_ingredients') {
+    const staples = value.recommended_staples.map((item) => item.trim()).filter(Boolean).slice(0, 4);
+    const recommended = staples.length >= 2 ? staples : recommendPantryStaples(ingredients, options);
+    return {
+      status: 'insufficient_ingredients',
+      message: value.message.trim().slice(0, 280) || INSUFFICIENT_PANTRY_MESSAGE,
+      recommended_staples: restrictNameList(recommended, avoidanceTerms),
+    };
+  }
+  const { status: _status, message: _message, recommended_staples: _staples, ...recipeFields } = value;
+  const recipe = normalizeRecipe(recipeFields, requestedServings);
+  if (!recipe || !recipeIsViable(recipe)) return insufficientFromPantry(ingredients, options, avoidanceTerms);
+  return { status: 'success', recipe };
 }
 
 async function callOpenAI(
@@ -619,16 +900,19 @@ async function callOpenAI(
   strictAllergenRetry = false,
   allergenRestrictionsForStrict: string[] = [],
   strictExcludedTitleRetry = false,
-): Promise<RecipeBody> {
+  strictCulinaryRetry = false,
+  culinaryViolations: string[] = [],
+): Promise<GeneratedMeal> {
   const apiKey = Deno.env.get('OPENAI_API_KEY');
   if (!apiKey) throw new Error('OPENAI_API_KEY not configured');
 
+  const avoidanceTerms = collectAvoidanceTerms(preferences);
   const combined = preferences.combined_restrictions as CombinedRestrictions | undefined;
   const combinedInstruction = combined
     ? `\nCombined household/group restrictions to respect (from linked child/baby profiles and/or a "Share a dinner" session with ${combined.member_count || 'multiple'} people): ` +
-      `hard-avoid allergens [${combined.allergens.join(', ') || 'none'}]; avoid disliked ingredients when possible [${combined.dislikes.join(', ') || 'none'}]; ` +
+      `hard-avoid allergens [${combined.allergens.join(', ') || 'none'}]; hard-avoid disliked ingredients [${combined.dislikes.join(', ') || 'none'}]; ` +
       `diet types to honor [${combined.diet_tags.join(', ') || 'none'}]; prefer liked ingredients when possible [${combined.likes.join(', ') || 'none'}]. ` +
-      `This recipe must be safe and suitable for EVERYONE in the group — allergens are non-negotiable.`
+      `This recipe must be safe and suitable for EVERYONE in the group — allergens and disliked foods are non-negotiable.`
     : '';
 
   const servingsInstruction = servings
@@ -643,7 +927,7 @@ async function callOpenAI(
   const pantryModeInstruction = `\n${PANTRY_MODE_INSTRUCTIONS[pantryMode]}`;
   const useSoonInstruction = useSoonOnly ? `\n${USE_SOON_INSTRUCTION}` : '';
   const strictAllergenInstruction = strictAllergenRetry
-    ? `\nCRITICAL ALLERGEN RETRY: Your previous recipe violated the user's allergen restrictions. Generate a completely different recipe that contains ZERO trace of these allergens in any ingredient, title, or step: [${allergenRestrictionsForStrict.join(', ')}]. Double-check every ingredient name.`
+    ? `\nCRITICAL ALLERGEN RETRY: Your previous recipe included a forbidden food. Generate a completely different recipe that contains ZERO trace of these allergens or disliked ingredients in any ingredient, title, or step: [${allergenRestrictionsForStrict.join(', ')}]. Double-check every ingredient name.`
     : '';
   const excludedTitlesInstruction =
     excludedTitles.length > 0
@@ -652,14 +936,24 @@ async function callOpenAI(
   const strictExcludedTitleInstruction = strictExcludedTitleRetry
     ? '\nCRITICAL TITLE RETRY: Your previous title was excluded. Generate a completely different recipe and title; verify the title is not in the excluded list before responding.'
     : '';
+  const culinaryRetryInstruction =
+    strictCulinaryRetry && culinaryViolations.length > 0
+      ? `\nCRITICAL CULINARY RETRY: The previous recipe broke these rules: ${culinaryViolations.slice(0, 8).join('; ')}. Generate the recipe again. Every listed ingredient must be used in the steps. Do not cook cucumbers with heat. Do not name a food in the title or steps unless it is in the ingredient list. Keep cooking actions out of ingredient names and notes.`
+      : '';
+
+  const strictPantry = pantryMode === 'pantry_only';
+  const strictPantryGuard = strictPantry ? `\n${STRICT_PANTRY_GUARD}` : '';
+  const safetyDirective =
+    !strictPantry && avoidanceTerms.length > 0 ? `\n${dietarySafetyDirective(avoidanceTerms)}` : '';
+  const ingredientContract = '{name, amount, unit, from_pantry, notes}';
+  const contract = strictPantry
+    ? `Required JSON fields: status ("success" or "insufficient_ingredients"), title, minutes (integer), servings (integer), ingredients (array of ${ingredientContract}), steps (array of strings), nutrition_disclaimer (exactly: "${NUTRITION_DISCLAIMER}"), nutrition_per_100g (calories, protein_g, carbs_g, fat_g, fiber_g, sugar_g), message, recommended_staples.`
+    : `Required JSON fields: title, minutes (integer, preparation plus active cooking), servings (integer, number of people it serves), ingredients (array of ${ingredientContract}), steps (array of strings), nutrition_disclaimer (exactly: "${NUTRITION_DISCLAIMER}"), nutrition_per_100g (calories, protein_g, carbs_g, fat_g, fiber_g, sugar_g — a realistic estimate per 100g of the finished, cooked dish).`;
 
   const system = `You are a culinary assistant. Respond with JSON only. No medical claims. Respect allergens — they are safety-critical, never include an avoided allergen.
 Use the structured meal_preferences values as soft cooking preferences. Do not treat custom preferences as allergy or safety rules; never let them override allergens or other hard restrictions.
-Required JSON fields: title, minutes (integer), servings (integer, number of people it serves),
-ingredients (array of {name, amount, unit, from_pantry}), steps (array of strings),
-nutrition_disclaimer (exactly: "${NUTRITION_DISCLAIMER}"),
-    nutrition_per_100g (object with numeric fields: calories, protein_g, carbs_g, fat_g, and optionally fiber_g, sugar_g —
-your best estimate of nutrition per 100g of the finished, cooked dish).${pantryModeInstruction}${useSoonInstruction}${servingsInstruction}${keywordInstruction}${combinedInstruction}${strictAllergenInstruction}${excludedTitlesInstruction}${strictExcludedTitleInstruction}`;
+${contract}
+${CULINARY_RULES}${pantryModeInstruction}${strictPantryGuard}${safetyDirective}${useSoonInstruction}${servingsInstruction}${keywordInstruction}${combinedInstruction}${strictAllergenInstruction}${excludedTitlesInstruction}${strictExcludedTitleInstruction}${culinaryRetryInstruction}`;
 
   const user = JSON.stringify({
     pantry: ingredients,
@@ -671,29 +965,19 @@ your best estimate of nutrition per 100g of the finished, cooked dish).${pantryM
     excluded_titles: excludedTitles,
   });
 
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: MODEL,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-    }),
+  const effort = recipeReasoningEffort();
+  const payload = await completeChat(apiKey, effort, effort !== 'low', {
+    model: recipeModel(),
+    reasoning_effort: effort,
+    max_completion_tokens: MAX_COMPLETION_TOKENS,
+    response_format: strictPantry ? PANTRY_ONLY_RESPONSE_FORMAT : RECIPE_RESPONSE_FORMAT,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
   });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`OpenAI error: ${res.status} ${errText}`);
-  }
-
-  const payload = await res.json();
-  const content = payload?.choices?.[0]?.message?.content;
+  const content = completionText(payload?.choices?.[0]?.message?.content);
   if (!content) throw new Error('Empty OpenAI response');
 
   let parsed: unknown;
@@ -703,11 +987,124 @@ your best estimate of nutrition per 100g of the finished, cooked dish).${pantryM
     throw new Error('OpenAI returned non-JSON content');
   }
 
-  const recipe = normalizeRecipe(parsed, servings);
+  const normalized = withNormalizedIngredients(parsed);
+  if (pantryMode === 'pantry_only') {
+    const modelResult = pantryOnlyModelSchema.safeParse(normalized);
+    if (!modelResult.success) return insufficientFromPantry(ingredients, viabilityOptions(preferences, avoidanceTerms), avoidanceTerms);
+    return coercePantryOnlyModel(
+      modelResult.data,
+      ingredients,
+      viabilityOptions(preferences, avoidanceTerms),
+      servings,
+      avoidanceTerms,
+    );
+  }
+
+  const modelResult = recipeModelSchema.safeParse(normalized);
+  if (!modelResult.success) throw new Error('Invalid recipe JSON from model');
+  const recipe = normalizeRecipe(modelResult.data, servings);
   if (!recipe) {
     throw new Error('Invalid recipe JSON from model');
   }
-  return recipe;
+  return { status: 'success', recipe };
+}
+
+function completionText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((part) => {
+      if (typeof part === 'string') return part;
+      if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
+        return (part as { text: string }).text;
+      }
+      return '';
+    })
+    .join('');
+}
+
+function isTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const name = (error as { name?: string }).name;
+  return name === 'TimeoutError' || name === 'AbortError';
+}
+
+async function completeChat(
+  apiKey: string,
+  effort: string,
+  allowFallback: boolean,
+  body: Record<string, unknown>,
+): Promise<{ choices?: Array<{ message?: { content?: unknown } }> }> {
+  try {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS),
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ ...body, reasoning_effort: effort }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      if (allowFallback && res.status === 400 && /reasoning/i.test(errText)) {
+        return completeChat(apiKey, 'low', false, body);
+      }
+      throw new Error(`OpenAI error: ${res.status} ${errText}`);
+    }
+
+    return await res.json();
+  } catch (error) {
+    if (allowFallback && isTimeoutError(error)) {
+      return completeChat(apiKey, 'low', false, body);
+    }
+    throw error;
+  }
+}
+
+async function enforceCulinaryRules(
+  recipe: RecipeBody,
+  ingredients: string[],
+  preferences: Record<string, unknown>,
+  servings: number | undefined,
+  keywords: string[],
+  pantryMode: PantryMode,
+  useSoonOnly: boolean,
+  excludedTitles: string[],
+  allergenRestrictions: string[],
+): Promise<GeneratedMeal> {
+  const violations = findCulinaryViolations(recipe);
+  if (violations.length === 0) return { status: 'success', recipe };
+
+  const generated = await callOpenAI(
+    ingredients,
+    preferences,
+    servings,
+    keywords,
+    pantryMode,
+    useSoonOnly,
+    excludedTitles,
+    false,
+    allergenRestrictions,
+    false,
+    true,
+    violations,
+  );
+  if (generated.status === 'insufficient_ingredients') return generated;
+
+  let next = generated.recipe;
+  if (isExcludedTitle(next.title, excludedTitles)) {
+    throw new Error('EXCLUDED_TITLE_REPEATED');
+  }
+  if (allergenRestrictions.length > 0) {
+    const allergenHits = findAllergenViolations(recipeAllergenTextFields(next), allergenRestrictions);
+    if (allergenHits.length > 0) throw new Error('ALLERGEN_VIOLATION');
+  }
+  if (findCulinaryViolations(next).length > 0) {
+    next = stripUnusedIngredients(next);
+  }
+  return { status: 'success', recipe: next };
 }
 
 async function callOpenAIWithAllergenGuard(
@@ -718,10 +1115,10 @@ async function callOpenAIWithAllergenGuard(
   pantryMode: PantryMode,
   useSoonOnly = false,
   excludedTitles: string[] = [],
-): Promise<RecipeBody> {
-  const allergenRestrictions = collectAllergenRestrictions(preferences);
+): Promise<GeneratedMeal> {
+  const allergenRestrictions = collectAvoidanceTerms(preferences);
 
-  let recipe = await callOpenAI(
+  let generated = await callOpenAI(
     ingredients,
     preferences,
     servings,
@@ -732,9 +1129,11 @@ async function callOpenAIWithAllergenGuard(
     false,
     allergenRestrictions,
   );
+  if (generated.status === 'insufficient_ingredients') return generated;
 
+  let recipe = generated.recipe;
   if (isExcludedTitle(recipe.title, excludedTitles)) {
-    recipe = await callOpenAI(
+    generated = await callOpenAI(
       ingredients,
       preferences,
       servings,
@@ -746,17 +1145,43 @@ async function callOpenAIWithAllergenGuard(
       allergenRestrictions,
       true,
     );
+    if (generated.status === 'insufficient_ingredients') return generated;
+    recipe = generated.recipe;
     if (isExcludedTitle(recipe.title, excludedTitles)) {
       throw new Error('EXCLUDED_TITLE_REPEATED');
     }
   }
 
-  if (allergenRestrictions.length === 0) return recipe;
+  if (allergenRestrictions.length === 0) {
+    return enforceCulinaryRules(
+      recipe,
+      ingredients,
+      preferences,
+      servings,
+      keywords,
+      pantryMode,
+      useSoonOnly,
+      excludedTitles,
+      allergenRestrictions,
+    );
+  }
 
   let violations = findAllergenViolations(recipeAllergenTextFields(recipe), allergenRestrictions);
-  if (violations.length === 0) return recipe;
+  if (violations.length === 0) {
+    return enforceCulinaryRules(
+      recipe,
+      ingredients,
+      preferences,
+      servings,
+      keywords,
+      pantryMode,
+      useSoonOnly,
+      excludedTitles,
+      allergenRestrictions,
+    );
+  }
 
-  recipe = await callOpenAI(
+  generated = await callOpenAI(
     ingredients,
     preferences,
     servings,
@@ -767,6 +1192,8 @@ async function callOpenAIWithAllergenGuard(
     true,
     allergenRestrictions,
   );
+  if (generated.status === 'insufficient_ingredients') return generated;
+  recipe = generated.recipe;
   if (isExcludedTitle(recipe.title, excludedTitles)) {
     throw new Error('EXCLUDED_TITLE_REPEATED');
   }
@@ -774,7 +1201,17 @@ async function callOpenAIWithAllergenGuard(
   if (violations.length > 0) {
     throw new Error('ALLERGEN_VIOLATION');
   }
-  return recipe;
+  return enforceCulinaryRules(
+    recipe,
+    ingredients,
+    preferences,
+    servings,
+    keywords,
+    pantryMode,
+    useSoonOnly,
+    excludedTitles,
+    allergenRestrictions,
+  );
 }
 
 /**
@@ -866,7 +1303,7 @@ Deno.serve(async (req) => {
     const admin = createClient(supabaseUrl, serviceRoleKey);
 
     const body = await req.json();
-    const ingredients: string[] = Array.isArray(body.ingredients) ? body.ingredients : [];
+    const pantryItems = parsePantryIngredients(body.ingredients);
     const preferences = sanitizePreferences(body.preferences);
     const forceRefresh = body.forceRefresh === true;
     const servings = sanitizeServings(body.servings);
@@ -880,12 +1317,23 @@ Deno.serve(async (req) => {
     // Premium: an active "Share a dinner" session id whose combined restrictions to fold in.
     const sharedPreferences: Record<string, unknown> =
       body.shared_preferences && typeof body.shared_preferences === 'object' ? body.shared_preferences : {};
+    const excludedIngredients = normalizeRestrictionList(dedupeStrings(body.excludedIngredients));
+    if (excludedIngredients.length > 0) preferences.excluded_ingredients = excludedIngredients;
 
-    if (ingredients.length === 0) {
+    if (pantryItems.length === 0) {
       return new Response(JSON.stringify({ error: 'ingredients_required' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
+    }
+
+    const localAvoidance = collectAvoidanceTerms(preferences, extraRestrictions);
+    const earlySafe = filterSafePantry(pantryItems, localAvoidance);
+    const earlySafeNames = earlySafe.safe.map((item) => item.name);
+    const bodyPantryOptions = viabilityOptions(preferences, localAvoidance);
+    if (pantryMode === 'pantry_only' && !assessPantryViability(earlySafeNames, bodyPantryOptions).viable) {
+      logExcludedPantry(earlySafe.excluded);
+      return insufficientHttp(insufficientFromPantry(earlySafeNames, bodyPantryOptions, localAvoidance));
     }
 
     const idempotencyKey = req.headers.get('x-idempotency-key');
@@ -905,9 +1353,13 @@ Deno.serve(async (req) => {
           .single();
 
         if (recipe) {
-          const bodyJson = await ensureRecipeImage(admin, recipe.id, recipe.body_json as RecipeBody);
+          const stored = recipe.body_json as RecipeBody;
+          if (pantryMode === 'pantry_only' && !recipeIsViable(stored)) {
+            return insufficientHttp(insufficientFromPantry(earlySafeNames, bodyPantryOptions, localAvoidance));
+          }
+          const bodyJson = await ensureRecipeImage(admin, recipe.id, stored);
           return new Response(
-            JSON.stringify({ ...bodyJson, id: recipe.id, cached: true }),
+            JSON.stringify({ status: 'success', ...bodyJson, id: recipe.id, cached: true }),
             { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           );
         }
@@ -934,9 +1386,17 @@ Deno.serve(async (req) => {
       preferences.combined_restrictions = combinedRestrictions;
     }
     const recordedFamilyContext = usesFamilyContext || combinedRestrictions != null;
+    const avoidanceTerms = collectAvoidanceTerms(preferences, extraRestrictions);
+    const filteredPantry = filterSafePantry(pantryItems, avoidanceTerms);
+    logExcludedPantry(filteredPantry.excluded);
+    const safeNames = filteredPantry.safe.map((item) => item.name);
+    const pantryOptions = viabilityOptions(preferences, avoidanceTerms);
+    if (pantryMode === 'pantry_only' && !assessPantryViability(safeNames, pantryOptions).viable) {
+      return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms));
+    }
 
     const cacheKey = await computeCacheKey(
-      ingredients,
+      safeNames,
       preferences,
       servings,
       keywords,
@@ -962,12 +1422,15 @@ Deno.serve(async (req) => {
     let tokensCompletion: number | null = null;
 
     if (usableCached) {
+      const stored = usableCached.body_json as RecipeBody;
+      if (pantryMode === 'pantry_only' && !recipeIsViable(stored)) {
+        return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms));
+      }
       recipeId = usableCached.id;
-      recipeBody = usableCached.body_json as RecipeBody;
-      recipeBody = await ensureRecipeImage(admin, recipeId, recipeBody);
+      recipeBody = await ensureRecipeImage(admin, recipeId, stored);
     } else {
-      recipeBody = await callOpenAIWithAllergenGuard(
-        ingredients,
+      const generated = await callOpenAIWithAllergenGuard(
+        safeNames,
         preferences,
         servings,
         keywords,
@@ -975,6 +1438,13 @@ Deno.serve(async (req) => {
         useSoonOnly,
         excludedTitles,
       );
+      if (generated.status === 'insufficient_ingredients') {
+        return insufficientHttp(generated);
+      }
+      recipeBody = generated.recipe;
+      if (pantryMode === 'pantry_only' && !recipeIsViable(recipeBody)) {
+        return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms));
+      }
       // Fetch the dish photo once up front so it lands in the cached row
       // below — later cache hits (and Favorites) reuse it, no re-fetching.
       const imageUrl = await fetchDishImageUrl(recipeBody.title);
@@ -990,7 +1460,7 @@ Deno.serve(async (req) => {
             cache_key: cacheKey,
             title: recipeBody.title,
             body_json: recipeBody,
-            model: MODEL,
+            model: recipeModel(),
           },
           { onConflict: 'cache_key' },
         )
@@ -1017,7 +1487,7 @@ Deno.serve(async (req) => {
     }
 
     return new Response(
-      JSON.stringify({ ...recipeBody, id: recipeId, cached: Boolean(usableCached) }),
+      JSON.stringify({ status: 'success', ...recipeBody, id: recipeId, cached: Boolean(usableCached) }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
     );
   } catch (err) {

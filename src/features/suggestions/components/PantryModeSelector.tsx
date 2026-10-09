@@ -43,7 +43,8 @@ type Props = {
 
 /** Required, single-select choice governing how strictly a generated recipe sticks to the pantry vs. suggests a shopping trip. */
 export function PantryModeSelector({ value, onChange, useSoonDisabled }: Props) {
-  const { palette } = useAppTheme();
+  const { palette, scheme } = useAppTheme();
+  const wellColor = scheme === 'dark' ? palette.border : palette.cream;
 
   return (
     <View style={styles.list}>
@@ -67,29 +68,26 @@ export function PantryModeSelector({ value, onChange, useSoonDisabled }: Props) 
                 styles.card,
                 {
                   borderColor: active ? palette.primary : palette.chipBorder,
-                  backgroundColor: active ? palette.primaryMuted : palette.cream,
-                  borderWidth: active ? 2 : 1,
-                  opacity: modeDisabled ? 0.45 : pressed ? 0.8 : 1,
-                  shadowColor: palette.primary,
-                  shadowOpacity: active ? 0.28 : 0,
-                  shadowRadius: active ? 8 : 0,
-                  shadowOffset: { width: 0, height: 0 },
-                  elevation: active ? 4 : 0,
+                  backgroundColor: active ? palette.primaryMuted : palette.card,
+                  borderWidth: active ? 1.5 : 1,
+                  opacity: modeDisabled ? 0.45 : pressed ? 0.88 : 1,
                 },
               ]}
             >
-              <View style={styles.selectionRow}>
-                <Ionicons
-                  name={active ? 'checkmark-circle' : 'ellipse-outline'}
-                  size={22}
-                  color={active ? palette.primary : palette.textMuted}
-                />
+              {active ? (
+                <View style={[styles.badge, { backgroundColor: palette.primary }]}>
+                  <Ionicons name="checkmark" size={12} color={palette.primaryContrast} />
+                </View>
+              ) : null}
+              <View style={[styles.imageWell, { backgroundColor: wellColor }]}>
+                <Image source={MODE_IMAGES[mode]} style={styles.modeImage} resizeMode="cover" />
               </View>
-              <Image source={MODE_IMAGES[mode]} style={styles.modeImage} resizeMode="cover" />
-              <AppText style={{ color: active ? palette.primary : palette.text, fontWeight: active ? '700' : '500' }}>
+              <AppText
+                numberOfLines={2}
+                style={[styles.title, { color: active ? palette.brassText : palette.text }]}
+              >
                 {labels.title}
               </AppText>
-              <AppText variant="caption">{labels.subtitle}</AppText>
             </Pressable>
           );
         })}
@@ -108,21 +106,37 @@ const styles = StyleSheet.create({
   card: {
     flexGrow: 1,
     flexBasis: '46%',
-    minHeight: 180,
-    gap: spacing.xs,
-    padding: spacing.md,
+    minHeight: 148,
+    gap: spacing.sm,
+    padding: spacing.sm,
     borderRadius: radius.lg,
   },
-  selectionRow: {
-    height: 22,
-    alignItems: 'flex-end',
+  badge: {
+    position: 'absolute',
+    top: spacing.sm,
+    right: spacing.sm,
+    zIndex: 1,
+    width: 20,
+    height: 20,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  imageWell: {
+    height: 88,
+    borderRadius: radius.md,
+    overflow: 'hidden',
+    alignItems: 'center',
     justifyContent: 'center',
   },
   modeImage: {
-    width: 104,
-    height: 104,
-    alignSelf: 'center',
-    borderRadius: radius.lg,
-    marginBottom: spacing.xs,
+    width: '100%',
+    height: '100%',
+  },
+  title: {
+    minHeight: 36,
+    fontWeight: '600',
+    fontSize: 14,
+    lineHeight: 18,
   },
 });

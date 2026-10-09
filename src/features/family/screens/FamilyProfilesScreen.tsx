@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { FamilyStackParamList } from '@/app/navigation/types';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
@@ -23,6 +23,7 @@ import { Card } from '@/shared/ui/Card';
 import { Chip } from '@/shared/ui/Chip';
 import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
+import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { Screen } from '@/shared/ui/Screen';
 import { ScreenHeader } from '@/shared/ui/ScreenHeader';
 
@@ -118,10 +119,14 @@ export function FamilyProfilesScreen({ navigation }: Props) {
 
   const startEdit = (profile: MemberProfile) => {
     if (!isPremium) {
-      Alert.alert(bg.family.editPremiumTitle, bg.family.editPremiumBody, [
-        { text: bg.family.cancel, style: 'cancel' },
-        { text: bg.family.viewPremium, onPress: openPaywall },
-      ]);
+      showAppDialog({
+        title: bg.family.editPremiumTitle,
+        message: bg.family.editPremiumBody,
+        actions: [
+          { label: bg.family.viewPremium, tone: 'primary', icon: 'star-outline', onPress: openPaywall },
+          { label: bg.family.cancel, tone: 'cancel' },
+        ],
+      });
       return;
     }
     setEditingId(profile.id);
@@ -138,7 +143,7 @@ export function FamilyProfilesScreen({ navigation }: Props) {
   const submitForm = () => {
     const name = form.displayName.trim();
     if (!name) {
-      Alert.alert(bg.family.nameRequired);
+      showAppDialog({ title: bg.family.nameRequired });
       return;
     }
 
@@ -152,53 +157,81 @@ export function FamilyProfilesScreen({ navigation }: Props) {
       ageYears: form.ageYears.trim() ? Number(form.ageYears.replace(',', '.')) : null,
     };
 
-    Alert.alert(bg.family.saveConfirmTitle, bg.family.saveConfirmBody, [
-      { text: bg.family.cancel, style: 'cancel' },
-      {
-        text: bg.family.confirm,
-        onPress: () => {
-          const action = editingId ? updateProfile(editingId, input) : createProfile(input);
-          void action
-            .then((profileId) => {
-              const savedId = editingId ?? profileId;
-              if (savedId && form.avatarId) setAvatar(savedId, form.avatarId);
-              cancelForm();
-            })
-            .catch((error: unknown) => {
-              const message = error instanceof Error ? error.message : bg.common.error;
-              if (isQuotaExceededError(message)) {
-                openPaywall();
-                return;
-              }
-              Alert.alert(bg.common.error, message);
-            });
+    showAppDialog({
+      title: bg.family.saveConfirmTitle,
+      message: bg.family.saveConfirmBody,
+      actions: [
+        { label: bg.family.cancel, tone: 'cancel' },
+        {
+          label: bg.family.confirm,
+          tone: 'primary',
+          onPress: () => {
+            const action = editingId ? updateProfile(editingId, input) : createProfile(input);
+            void action
+              .then((profileId) => {
+                const savedId = editingId ?? profileId;
+                if (savedId && form.avatarId) setAvatar(savedId, form.avatarId);
+                cancelForm();
+              })
+              .catch((error: unknown) => {
+                const message = error instanceof Error ? error.message : bg.common.error;
+                if (isQuotaExceededError(message)) {
+                  openPaywall();
+                  return;
+                }
+                showAppDialog({ title: bg.common.error, message });
+              });
+          },
         },
-      },
-    ]);
+      ],
+    });
   };
 
   const confirmDelete = (profile: MemberProfile) => {
-    Alert.alert(bg.family.deleteConfirmTitle, bg.family.deleteConfirmBody, [
-      { text: bg.family.cancel, style: 'cancel' },
-      {
-        text: bg.family.delete,
-        style: 'destructive',
-        onPress: () => {
-          clearProfile(profile.id);
-          void deleteProfile(profile.id).catch((error: unknown) => {
-            Alert.alert(bg.common.error, error instanceof Error ? error.message : bg.common.error);
-          });
+    showAppDialog({
+      title: bg.family.deleteConfirmTitle,
+      message: bg.family.deleteConfirmBody,
+      actions: [
+        { label: bg.family.cancel, tone: 'cancel' },
+        {
+          label: bg.family.delete,
+          tone: 'destructive',
+          icon: 'trash-outline',
+          onPress: () => {
+            clearProfile(profile.id);
+            void deleteProfile(profile.id).catch((error: unknown) => {
+              showAppDialog({
+                title: bg.common.error,
+                message: error instanceof Error ? error.message : bg.common.error,
+              });
+            });
+          },
         },
-      },
-    ]);
+      ],
+    });
   };
 
   const openProfileActions = (profile: MemberProfile) => {
-    Alert.alert(profile.displayName, bg.family.profileActions, [
-      { text: isPremium ? bg.family.editProfileAction : bg.family.editPremiumLocked, onPress: () => startEdit(profile) },
-      { text: bg.family.deleteProfileAction, style: 'destructive', onPress: () => confirmDelete(profile) },
-      { text: bg.family.cancel, style: 'cancel' },
-    ]);
+    showAppDialog({
+      presentation: 'sheet',
+      title: profile.displayName,
+      message: bg.family.profileActions,
+      actions: [
+        {
+          label: isPremium ? bg.family.editProfileAction : bg.family.editPremiumLocked,
+          tone: 'primary',
+          icon: isPremium ? 'pencil-outline' : 'star-outline',
+          onPress: () => startEdit(profile),
+        },
+        {
+          label: bg.family.deleteProfileAction,
+          tone: 'destructive',
+          icon: 'trash-outline',
+          onPress: () => confirmDelete(profile),
+        },
+        { label: bg.family.cancel, tone: 'cancel' },
+      ],
+    });
   };
 
   const kindLabel = useMemo(
@@ -296,7 +329,7 @@ export function FamilyProfilesScreen({ navigation }: Props) {
                 loading={isSaving}
                 onPress={submitForm}
               />
-              <PrimaryButton title={bg.family.cancel} variant="ghost" onPress={cancelForm} />
+              <PrimaryButton title={bg.family.cancel} variant="secondary" onPress={cancelForm} />
             </View>
           </Card>
         ) : null}

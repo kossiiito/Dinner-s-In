@@ -6,27 +6,11 @@ import {
   formatSupabaseNetworkError,
   getSupabase,
   getSupabaseConfigError,
+  readEdgeFunctionErrorMessage,
 } from '@/shared/api/supabase';
 
-async function extractEdgeFunctionError(error: unknown, data: unknown): Promise<string> {
-  if (data && typeof data === 'object' && 'error' in data && data.error) {
-    return String(data.error);
-  }
-
-  if (error && typeof error === 'object') {
-    const fnError = error as { message?: string; context?: Response };
-    if (fnError.context instanceof Response) {
-      try {
-        const body = (await fnError.context.clone().json()) as { error?: string };
-        if (body.error) return body.error;
-      } catch {
-        // ignore
-      }
-    }
-    if (fnError.message) return fnError.message;
-  }
-
-  return 'Failed to scan receipt';
+function extractEdgeFunctionError(error: unknown, data: unknown): Promise<string> {
+  return readEdgeFunctionErrorMessage(error, data, 'Failed to scan receipt');
 }
 
 function isValidPreview(data: unknown): data is ReceiptScanPreview {

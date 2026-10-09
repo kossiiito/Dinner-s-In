@@ -161,7 +161,7 @@ export function NutritionScreen(_props: Props) {
 
   return (
     <Screen scroll padded edges={['top', 'left', 'right']}>
-      <ScreenHeader subtitle={bg.nutrition.subtitle} showBack />
+      <ScreenHeader title={bg.nutrition.title} showBack />
 
       <View style={styles.content}>
         {!userId ? <AppText style={{ color: palette.danger }}>{bg.nutrition.signIn}</AppText> : null}
@@ -181,7 +181,6 @@ export function NutritionScreen(_props: Props) {
                 color={palette.textMuted}
               />
             </Pressable>
-            <AppText variant="muted">{bg.nutrition.profileSub}</AppText>
 
             {profileOpen ? (
               <View style={{ marginTop: spacing.md, gap: spacing.md }}>
@@ -325,7 +324,7 @@ export function NutritionScreen(_props: Props) {
                     {Math.round(totals.carbsG)}g {bg.nutrition.of} {targets.carbsG}g
                   </AppText>
                 </View>
-                <ProgressBar value={totals.carbsG} target={targets.carbsG} color={palette.accent} />
+                <ProgressBar value={totals.carbsG} target={targets.carbsG} color={palette.textMuted} />
               </View>
               <View>
                 <View style={styles.rowBetween}>
@@ -334,7 +333,7 @@ export function NutritionScreen(_props: Props) {
                     {Math.round(totals.fatG)}g {bg.nutrition.of} {targets.fatG}g
                   </AppText>
                 </View>
-                <ProgressBar value={totals.fatG} target={targets.fatG} color={palette.brassMid} />
+                <ProgressBar value={totals.fatG} target={targets.fatG} color={palette.primary} />
               </View>
             </View>
           </Card>
@@ -342,7 +341,6 @@ export function NutritionScreen(_props: Props) {
 
         <Card>
           <AppText variant="subtitle">{bg.nutrition.logFavoriteTitle}</AppText>
-          <AppText variant="muted">{bg.nutrition.logFavoriteSub}</AppText>
 
           {favoritesWithNutrition.length === 0 ? (
             <AppText variant="muted" style={{ marginTop: spacing.sm }}>
@@ -382,7 +380,6 @@ export function NutritionScreen(_props: Props) {
 
         <Card>
           <AppText variant="subtitle">{bg.nutrition.logFreeTextTitle}</AppText>
-          <AppText variant="muted">{bg.nutrition.logFreeTextSub}</AppText>
 
           <View style={{ marginTop: spacing.md, gap: spacing.md }}>
             <Input value={foodName} onChangeText={setFoodName} placeholder={bg.nutrition.foodNamePlaceholder} />

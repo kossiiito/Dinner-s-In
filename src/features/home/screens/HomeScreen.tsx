@@ -18,8 +18,7 @@ import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
 import { usePantryStore } from '@/features/pantry/state/pantryStore';
 import { trackEvent } from '@/shared/analytics/track';
 import { bg } from '@/shared/i18n/strings';
-import { cardShadow } from '@/shared/theme/shadows';
-import { radius, spacing } from '@/shared/theme/spacing';
+import { spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
@@ -34,7 +33,7 @@ function getLocalDateString(date: Date): string {
 }
 
 export function HomeScreen({ navigation }: Props) {
-  const { palette, scheme } = useAppTheme();
+  const { palette } = useAppTheme();
   const items = usePantryStore((s) => s.items);
   const gettingStartedProgress = useGettingStartedStore((s) =>
     s.currentUserId ? s.progressByUser[s.currentUserId] : undefined,
@@ -142,17 +141,13 @@ export function HomeScreen({ navigation }: Props) {
 
         <PrimaryButton
           title={bg.receipt.homeCta}
-          variant="brass"
+          variant="secondary"
           iconImageSource={require('../../../../assets/scan-receipt-transparent.png')}
-          style={{
-            ...styles.scanButton,
-            ...cardShadow(scheme),
-            borderColor: palette.brassMid,
-          }}
           onPress={() => {
             trackEvent('home_scan_receipt');
             navigation.getParent()?.navigate('ReceiptScan');
           }}
+          style={{ borderWidth: 1, borderColor: palette.textMuted }}
         />
 
         <QuickAddGrid selectedIds={selectedIds} onToggle={handleToggleQuickAdd} />
@@ -193,12 +188,7 @@ export function HomeScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   content: {
-    marginTop: spacing.xl,
     gap: spacing.xl,
-    paddingBottom: spacing.xxxl,
-  },
-  scanButton: {
-    borderWidth: 1,
-    borderRadius: radius.pill,
+    paddingBottom: spacing.lg,
   },
 });

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { PantryUnit } from '@/features/pantry/state/pantryStore';
 import { bg } from '@/shared/i18n/strings';
@@ -32,8 +32,7 @@ type Props = {
 };
 
 export function QuickAddGrid({ selectedIds, onToggle }: Props) {
-  const { palette, scheme } = useAppTheme();
-  const isDark = scheme === 'dark';
+  const { palette } = useAppTheme();
 
   return (
     <View style={styles.section}>
@@ -41,7 +40,11 @@ export function QuickAddGrid({ selectedIds, onToggle }: Props) {
         {bg.home.quickAdd}
       </AppText>
 
-      <View style={styles.grid}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.row}
+      >
         {QUICK_ADD_ITEMS.map((item) => {
           const selected = selectedIds.has(item.id);
           const isMore = item.id === 'more';
@@ -55,80 +58,58 @@ export function QuickAddGrid({ selectedIds, onToggle }: Props) {
               style={({ pressed }) => [
                 styles.chip,
                 {
-                  borderColor: palette.chipBorder,
-                  backgroundColor: selected
-                    ? isDark
-                      ? 'rgba(200, 98, 64, 0.25)'
-                      : 'rgba(200, 98, 64, 0.15)'
-                    : palette.cream,
+                  borderColor: selected ? palette.primary : palette.border,
+                  backgroundColor: selected ? palette.primaryMuted : palette.card,
                   opacity: pressed ? 0.88 : 1,
-                  transform: [{ scale: pressed ? 0.98 : 1 }],
                 },
-                selected && styles.chipSelected,
               ]}
             >
+              {isMore ? (
+                <Ionicons name="ellipsis-horizontal" size={16} color={selected ? palette.primary : palette.chipIcon} />
+              ) : (
+                <AppText style={styles.chipEmoji}>{item.emoji}</AppText>
+              )}
               <AppText
-                style={[
-                  styles.chipLabel,
-                  { color: selected ? palette.primary : palette.text },
-                ]}
+                style={[styles.chipLabel, { color: selected ? palette.primary : palette.text }]}
                 numberOfLines={1}
               >
                 {item.name}
               </AppText>
-              {isMore ? (
-                <Ionicons
-                  name="ellipsis-horizontal"
-                  size={20}
-                  color={selected ? palette.primary : palette.chipIcon}
-                />
-              ) : (
-                <AppText style={styles.chipEmoji}>{item.emoji}</AppText>
-              )}
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   section: {
-    gap: spacing.lg,
+    gap: spacing.md,
   },
   title: {
     ...typography.subtitle,
     fontWeight: '700',
   },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.md,
+  row: {
+    gap: spacing.sm,
+    paddingRight: spacing.lg,
   },
   chip: {
-    width: '47%',
-    flexGrow: 1,
+    height: 36,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: spacing.sm,
     borderWidth: 1,
     borderRadius: radius.pill,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.lg,
-  },
-  chipSelected: {
-    borderWidth: 2,
-    borderColor: 'rgba(65, 118, 106, 0.4)',
+    paddingHorizontal: spacing.md,
   },
   chipLabel: {
     ...typography.chip,
     fontWeight: '500',
-    flexShrink: 1,
-    marginRight: spacing.sm,
   },
   chipEmoji: {
-    fontSize: 18,
-    lineHeight: 22,
+    fontSize: 16,
+    lineHeight: 20,
   },
 });

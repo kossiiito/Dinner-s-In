@@ -10,7 +10,6 @@
       "backgroundColor": "#C86240"
     },
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.mealbuddy.app",
@@ -26,9 +25,8 @@
       "package": "com.mealbuddy.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#C86240"
+        "backgroundColor": "#FD9A18"
       },
-      "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.CAMERA",
@@ -47,11 +45,12 @@
         {
           "backgroundColor": "#C86240",
           "ios": {
-            "image": "./assets/splash-icon.png",
+            "image": "./assets/splash.png",
             "backgroundColor": "#C86240",
             "resizeMode": "contain",
+            "enableFullScreenImage_legacy": true,
             "dark": {
-              "image": "./assets/splash-icon.png",
+              "image": "./assets/splash.png",
               "backgroundColor": "#C86240",
               "resizeMode": "contain"
             }
@@ -91,7 +90,8 @@
         }
       ],
       "expo-font",
-      "@sentry/react-native"
+      "@sentry/react-native",
+      "expo-status-bar"
     ],
     "extra": {
       "eas": {
