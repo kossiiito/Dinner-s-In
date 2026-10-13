@@ -10,10 +10,10 @@ import { useOnboardingStore } from '@/shared/storage/onboardingStore';
  * clear them at the auth boundary rather than allowing one device account to
  * see another account's previous local state.
  */
-export function clearAuthScopedState(): void {
+export function clearAuthScopedState(options?: { keepPreferences?: boolean }): void {
   usePantryStore.getState().reset();
   useFamilySelectionStore.getState().reset();
   useProfileAvatarStore.getState().reset();
   useNutritionProfileStore.getState().reset();
-  useOnboardingStore.getState().reset();
+  if (!options?.keepPreferences) useOnboardingStore.getState().reset();
 }

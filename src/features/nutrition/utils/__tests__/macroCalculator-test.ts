@@ -39,6 +39,18 @@ describe('calculateMacroTargets', () => {
     });
   });
 
+  test('places unspecified calories between the male and female estimates', () => {
+    const male = calculateMacroTargets(maleMaintain);
+    const female = calculateMacroTargets({ ...maleMaintain, sex: 'female' });
+    const unspecified = calculateMacroTargets({ ...maleMaintain, sex: 'unspecified' });
+
+    expect(unspecified.calories).toBe(2036);
+    expect(unspecified.calories).toBeGreaterThan(female.calories);
+    expect(unspecified.calories).toBeLessThan(male.calories);
+    expect(unspecified.proteinG).toBe(male.proteinG);
+    expect(female.proteinG).toBe(male.proteinG);
+  });
+
   test('adds calories and raises protein for muscle gain', () => {
     const maintain = calculateMacroTargets(maleMaintain);
     const gain = calculateMacroTargets({ ...maleMaintain, goal: 'gain_muscle' });

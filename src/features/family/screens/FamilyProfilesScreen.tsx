@@ -8,9 +8,14 @@ import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { useFamilySelectionStore } from '@/features/family/state/familySelectionStore';
 import { useProfileAvatarStore } from '@/features/family/state/profileAvatarStore';
 import { useHouseholdProfiles } from '@/features/family/state/useHouseholdProfiles';
-import type { MemberProfile, MemberProfileInput, MemberProfileKind } from '@/features/family/types';
-import { AvatarPicker, ProfileAvatar } from '@/features/family/components/ProfileAvatar';
-import type { ProfileAvatarId } from '@/features/family/avatarOptions';
+import type { MemberProfile, MemberProfileInput } from '@/features/family/types';
+import { HouseholdProfileForm } from '@/features/family/components/HouseholdProfileForm';
+import { ProfileAvatar } from '@/features/family/components/ProfileAvatar';
+import {
+  emptyHouseholdProfileForm,
+  householdFormFromProfile,
+  type HouseholdProfileFormState,
+} from '@/features/family/profileTags';
 import { getBillingService } from '@/services/billing';
 import { PLAN_LIMITS } from '@/shared/constants/planLimits';
 import { bg } from '@/shared/i18n/strings';
@@ -20,66 +25,12 @@ import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
 import { Badge } from '@/shared/ui/Badge';
 import { Card } from '@/shared/ui/Card';
-import { Chip } from '@/shared/ui/Chip';
-import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { Screen } from '@/shared/ui/Screen';
 import { ScreenHeader } from '@/shared/ui/ScreenHeader';
 
 type Props = NativeStackScreenProps<FamilyStackParamList, 'FamilyProfiles'>;
-
-const KIND_OPTIONS: { value: MemberProfileKind; label: string }[] = [
-  { value: 'child', label: bg.family.kindChild },
-  { value: 'baby', label: bg.family.kindBaby },
-  { value: 'adult_guest', label: bg.family.kindAdultGuest },
-];
-
-function parseTags(text: string): string[] {
-  return Array.from(
-    new Set(
-      text
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean),
-    ),
-  );
-}
-
-type FormState = {
-  displayName: string;
-  kind: MemberProfileKind;
-  ageYears: string;
-  allergies: string;
-  dislikes: string;
-  likes: string;
-  notes: string;
-  avatarId?: ProfileAvatarId;
-};
-
-const emptyForm: FormState = {
-  displayName: '',
-  kind: 'child',
-  ageYears: '',
-  allergies: '',
-  dislikes: '',
-  likes: '',
-  notes: '',
-  avatarId: 'sun',
-};
-
-function toFormState(profile: MemberProfile): FormState {
-  return {
-    displayName: profile.displayName,
-    kind: profile.kind === 'self' ? 'child' : profile.kind,
-    ageYears: profile.ageYears != null ? String(profile.ageYears) : '',
-    allergies: profile.allergies.join(', '),
-    dislikes: profile.dislikes.join(', '),
-    likes: profile.likes.join(', '),
-    notes: profile.notes ?? '',
-    avatarId: profile.avatarId,
-  };
-}
 
 export function FamilyProfilesScreen({ navigation }: Props) {
   const { palette } = useAppTheme();
@@ -95,7 +46,7 @@ export function FamilyProfilesScreen({ navigation }: Props) {
   const [isPremium, setIsPremium] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState<FormState>(emptyForm);
+  const [form, setForm] = useState<HouseholdProfileFormState>(emptyHouseholdProfileForm);
 
   useEffect(() => {
     void getBillingService()
@@ -113,7 +64,7 @@ export function FamilyProfilesScreen({ navigation }: Props) {
       return;
     }
     setEditingId(null);
-    setForm(emptyForm);
+    setForm(emptyHouseholdProfileForm);
     setShowForm(true);
   };
 
@@ -130,17 +81,17 @@ export function FamilyProfilesScreen({ navigation }: Props) {
       return;
     }
     setEditingId(profile.id);
-    setForm({ ...toFormState(profile), avatarId: avatarSelections[profile.id] });
+    setForm(householdFormFromProfile(profile, avatarSelections[profile.id]));
     setShowForm(true);
   };
 
   const cancelForm = () => {
     setShowForm(false);
     setEditingId(null);
-    setForm(emptyForm);
+    setForm(emptyHouseholdProfileForm);
   };
 
-  const submitForm = () => {
+  const submitForm = (ageYears: number | null) => {
     const name = form.displayName.trim();
     if (!name) {
       showAppDialog({ title: bg.family.nameRequired });
@@ -150,11 +101,11 @@ export function FamilyProfilesScreen({ navigation }: Props) {
     const input: MemberProfileInput = {
       displayName: name,
       kind: form.kind,
-      allergies: parseTags(form.allergies),
-      dislikes: parseTags(form.dislikes),
-      likes: parseTags(form.likes),
+      allergies: form.allergies,
+      dislikes: form.dislikes,
+      likes: form.likes,
       notes: form.notes.trim() || null,
-      ageYears: form.ageYears.trim() ? Number(form.ageYears.replace(',', '.')) : null,
+      ageYears,
     };
 
     showAppDialog({
@@ -262,74 +213,14 @@ export function FamilyProfilesScreen({ navigation }: Props) {
         {showForm ? (
           <Card>
             <AppText variant="subtitle">{editingId ? bg.family.editProfile : bg.family.addProfile}</AppText>
-            <View style={{ marginTop: spacing.md, gap: spacing.md }}>
-              <Input
-                label={bg.family.name}
-                placeholder={bg.family.namePlaceholder}
-                value={form.displayName}
-                onChangeText={(v) => setForm((f) => ({ ...f, displayName: v }))}
+            <View style={{ marginTop: spacing.md }}>
+              <HouseholdProfileForm
+                value={form}
+                saving={isSaving}
+                onChange={setForm}
+                onSubmit={submitForm}
+                onCancel={cancelForm}
               />
-              <AvatarPicker
-                value={form.avatarId}
-                onChange={(avatarId) => setForm((f) => ({ ...f, avatarId }))}
-              />
-
-              <View>
-                <AppText variant="label" style={{ marginBottom: spacing.sm }}>
-                  {bg.family.kind}
-                </AppText>
-                <View style={styles.chipRow}>
-                  {KIND_OPTIONS.map((opt) => (
-                    <Chip
-                      key={opt.value}
-                      label={opt.label}
-                      selected={form.kind === opt.value}
-                      onPress={() => setForm((f) => ({ ...f, kind: opt.value }))}
-                    />
-                  ))}
-                </View>
-              </View>
-
-              <Input
-                label={bg.family.ageYears}
-                placeholder={bg.family.agePlaceholder}
-                value={form.ageYears}
-                onChangeText={(v) => setForm((f) => ({ ...f, ageYears: v }))}
-                keyboardType="decimal-pad"
-              />
-              <Input
-                label={bg.family.allergies}
-                placeholder={bg.family.allergiesPlaceholder}
-                value={form.allergies}
-                onChangeText={(v) => setForm((f) => ({ ...f, allergies: v }))}
-              />
-              <Input
-                label={bg.family.dislikes}
-                placeholder={bg.family.dislikesPlaceholder}
-                value={form.dislikes}
-                onChangeText={(v) => setForm((f) => ({ ...f, dislikes: v }))}
-              />
-              <Input
-                label={bg.family.likes}
-                placeholder={bg.family.likesPlaceholder}
-                value={form.likes}
-                onChangeText={(v) => setForm((f) => ({ ...f, likes: v }))}
-              />
-              <Input
-                label={bg.family.notes}
-                placeholder={bg.family.notesPlaceholder}
-                value={form.notes}
-                onChangeText={(v) => setForm((f) => ({ ...f, notes: v }))}
-                multiline
-              />
-
-              <PrimaryButton
-                title={isSaving ? bg.family.saving : bg.family.save}
-                variant="primary"
-                loading={isSaving}
-                onPress={submitForm}
-              />
-              <PrimaryButton title={bg.family.cancel} variant="secondary" onPress={cancelForm} />
             </View>
           </Card>
         ) : null}
@@ -405,7 +296,6 @@ export function FamilyProfilesScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   content: { marginTop: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   profileHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   badgeRow: { flexDirection: 'row', gap: spacing.xs, marginTop: spacing.xs, flexWrap: 'wrap' },
   actionsButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(201, 98, 64, 0.35)' },

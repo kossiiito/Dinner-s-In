@@ -33,13 +33,17 @@ async function deletePantryItemFromCloud(userId: string, item: PantryItem): Prom
   if (isSupabaseId(item.id)) {
     const { error } = await sb.from('pantry_items').delete().eq('id', item.id).eq('user_id', userId);
     if (error) throw error;
-    console.debug('[pantry-sync] cloud delete success (by id)', { id: item.id, name: item.name });
+    if (__DEV__) {
+      console.debug('[pantry-sync] cloud delete success (by id)', { id: item.id, name: item.name });
+    }
     return;
   }
 
   const { error } = await sb.from('pantry_items').delete().eq('user_id', userId).eq('name', item.name);
   if (error) throw error;
-  console.debug('[pantry-sync] cloud delete success (by name)', { name: item.name });
+  if (__DEV__) {
+    console.debug('[pantry-sync] cloud delete success (by name)', { name: item.name });
+  }
 }
 
 function pantryCloudFields(item: PantryItem) {
@@ -275,11 +279,13 @@ export function usePantrySyncController() {
       } catch (err) {
         restoreItem(item);
         const message = formatSupabaseNetworkError(err);
-        console.debug('[pantry-sync] cloud delete failed', {
-          id: item.id,
-          name: item.name,
-          error: message,
-        });
+        if (__DEV__) {
+          console.debug('[pantry-sync] cloud delete failed', {
+            id: item.id,
+            name: item.name,
+            error: message,
+          });
+        }
         setLastError(message);
         throw err;
       }

@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { PantryItemIcon } from '@/features/pantry/components/PantryItemIcon';
 import type { PantryItem } from '@/features/pantry/state/pantryStore';
-import { getPantryItemEmoji } from '@/features/pantry/utils/pantryItemEmoji';
 import { getUseSoonItems } from '@/features/pantry/utils/useSoonItems';
 import { bg } from '@/shared/i18n/strings';
 import { cardShadow } from '@/shared/theme/shadows';
@@ -76,7 +76,7 @@ export function UseSoonCard({ items, onPress }: Props) {
           <View key={item.id}>
             {index > 0 ? <View style={[styles.divider, { backgroundColor: palette.border }]} /> : null}
             <View style={styles.itemRow}>
-              <AppText style={styles.itemEmoji}>{getPantryItemEmoji(item)}</AppText>
+              <PantryItemIcon name={item.name} category={item.category} size={16} />
               <AppText style={[styles.itemName, { color: palette.text }]} numberOfLines={1}>
                 {item.name}
               </AppText>
@@ -141,19 +141,13 @@ const styles = StyleSheet.create({
   },
   divider: {
     height: StyleSheet.hairlineWidth,
-    marginLeft: 28,
+    marginLeft: 24,
   },
   itemRow: {
     minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-  },
-  itemEmoji: {
-    width: 20,
-    fontSize: 16,
-    lineHeight: 20,
-    textAlign: 'center',
   },
   itemName: {
     flex: 1,

@@ -1,4 +1,4 @@
-import type { ActivityLevel, MacroTargets, NutritionGoal, NutritionProfileInput } from '@/features/nutrition/types';
+import type { ActivityLevel, MacroTargets, NutritionGoal, NutritionProfileInput, Sex } from '@/features/nutrition/types';
 
 // Mifflin-St Jeor BMR + activity multiplier + goal calorie/protein adjustment.
 // This is a sensible general-purpose estimate, not medical advice — see NUTRITION_DISCLAIMER.
@@ -26,13 +26,17 @@ const GOAL_PROTEIN_PER_KG: Record<NutritionGoal, number> = {
 const FAT_PERCENT_OF_CALORIES = 0.25;
 const MIN_CALORIES = 1200;
 
+// Midpoint of the male (+5) and female (-161) Mifflin-St Jeor constants.
+const SEX_BMR_CONSTANT: Record<Sex, number> = {
+  male: 5,
+  female: -161,
+  unspecified: -78,
+};
+
 export function calculateMacroTargets(input: NutritionProfileInput): MacroTargets {
   const { heightCm, weightKg, sex, age, goal, activityLevel } = input;
 
-  const bmr =
-    sex === 'male'
-      ? 10 * weightKg + 6.25 * heightCm - 5 * age + 5
-      : 10 * weightKg + 6.25 * heightCm - 5 * age - 161;
+  const bmr = 10 * weightKg + 6.25 * heightCm - 5 * age + SEX_BMR_CONSTANT[sex];
 
   const tdee = bmr * ACTIVITY_MULTIPLIERS[activityLevel];
   const calories = Math.max(MIN_CALORIES, Math.round(tdee + GOAL_CALORIE_ADJUSTMENT[goal]));

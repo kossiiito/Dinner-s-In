@@ -12,9 +12,11 @@ type Props = {
   selected?: boolean;
   onPress?: () => void;
   icon?: string;
+  accessibilityRole?: 'button' | 'radio';
+  accessibilityLabel?: string;
 };
 
-export function Chip({ label, selected, onPress, icon }: Props) {
+export function Chip({ label, selected, onPress, icon, accessibilityRole, accessibilityLabel }: Props) {
   const { palette, scheme } = useAppTheme();
   const active = Boolean(selected);
   const isDark = scheme === 'dark';
@@ -23,7 +25,8 @@ export function Chip({ label, selected, onPress, icon }: Props) {
     <Pressable
       onPress={onPress}
       disabled={!onPress}
-      accessibilityRole={onPress ? 'button' : undefined}
+      accessibilityRole={onPress ? (accessibilityRole ?? 'button') : undefined}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ selected: active, disabled: !onPress }}
       style={({ pressed }) => [
         styles.chip,

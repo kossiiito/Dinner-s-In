@@ -134,39 +134,6 @@ export function useAuthActions() {
     }
   }, []);
 
-  const signInWithEmailOtp = useCallback(async (email: string) => {
-    const configError = getSupabaseConfigError();
-    if (configError) throw new Error(configError);
-
-    try {
-      const sb = getSupabase();
-      const { error } = await sb.auth.signInWithOtp({
-        email: email.trim(),
-        options: { emailRedirectTo: getRedirectUri() },
-      });
-      if (error) throw error;
-    } catch (error) {
-      throw new Error(formatSupabaseNetworkError(error));
-    }
-  }, []);
-
-  const verifyOtp = useCallback(async (email: string, token: string) => {
-    const configError = getSupabaseConfigError();
-    if (configError) throw new Error(configError);
-
-    try {
-      const sb = getSupabase();
-      const { error } = await sb.auth.verifyOtp({
-        email: email.trim(),
-        token: token.trim(),
-        type: 'email',
-      });
-      if (error) throw error;
-    } catch (error) {
-      throw new Error(formatSupabaseNetworkError(error));
-    }
-  }, []);
-
   const signInWithPassword = useCallback(async (email: string, password: string) => {
     const configError = getSupabaseConfigError();
     if (configError) throw new Error(configError);
@@ -206,6 +173,9 @@ export function useAuthActions() {
   }, []);
 
   const updatePassword = useCallback(async (password: string) => {
+    if (!passwordRecoveryPending) {
+      throw new Error(bg.auth.passwordRecoveryRequired);
+    }
     const configError = getSupabaseConfigError();
     if (configError) throw new Error(configError);
 
@@ -213,6 +183,7 @@ export function useAuthActions() {
       const sb = getSupabase();
       const { error } = await sb.auth.updateUser({ password });
       if (error) throw error;
+      passwordRecoveryPending = false;
     } catch (error) {
       throw new Error(mapAuthError(error));
     }
@@ -223,8 +194,6 @@ export function useAuthActions() {
     signInWithApple,
     signInWithFacebook,
     requestPasswordReset,
-    signInWithEmailOtp,
-    verifyOtp,
     signInWithPassword,
     signUpWithPassword,
     updatePassword,

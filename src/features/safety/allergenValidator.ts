@@ -1,9 +1,14 @@
 import type { MealRecipe } from '@/features/suggestions/hooks/useSuggestionsQuery';
 
-/** Canonical allergen groups with BG + EN keyword synonyms for substring matching. */
+/**
+ * Canonical allergen groups. A label maps to a group only by an exact normalized
+ * name or synonym. Food text then matches on a letter boundary with one optional
+ * trailing s. Keep this table equal to the server copy in safePantry.ts.
+ */
 export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
-  peanuts: ['peanut', 'peanuts', 'groundnut', 'фъстък', 'фъстъци', 'фисташ'],
-  nuts: [
+  peanuts: ['peanut', 'peanuts', 'groundnut', 'фъстък', 'фъстъци'],
+  'tree nuts': [
+    'tree nuts',
     'nut',
     'nuts',
     'almond',
@@ -25,6 +30,7 @@ export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
     'лешник',
     'лешници',
     'шамфъстък',
+    'фисташ',
   ],
   gluten: [
     'gluten',
@@ -59,6 +65,10 @@ export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
     'mozzarella',
     'feta',
     'ricotta',
+    'cheddar',
+    'paneer',
+    'ghee',
+    'buttermilk',
     'мляко',
     'млечен',
     'млечни',
@@ -116,6 +126,18 @@ export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
   molluscs: ['squid', 'octopus', 'calamari', 'snail', 'пулп', 'октопод'],
 };
 
+/** Phrases that belong to a group without being synonyms of a different group. */
+export const DERIVED_ALLERGEN_TERMS: Record<string, string[]> = {
+  mayonnaise: ['eggs'],
+  mayo: ['eggs'],
+  worcestershire: ['fish'],
+  'worcestershire sauce': ['fish'],
+  'fish sauce': ['fish'],
+  'soy sauce': ['soy', 'gluten'],
+  'soya sauce': ['soy', 'gluten'],
+  'sesame oil': ['sesame'],
+};
+
 const MIN_TERM_LENGTH = 3;
 
 function normalize(value: string): string {
@@ -126,13 +148,28 @@ function normalize(value: string): string {
     .replace(/\p{M}/gu, '');
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function textContainsRestrictionTerm(text: string, term: string): boolean {
+  const haystack = normalize(text);
+  const needle = normalize(term);
+  if (!haystack || !needle) return false;
+  if (needle.length < MIN_TERM_LENGTH) {
+    return haystack === needle || haystack.split(/\s+/).includes(needle);
+  }
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(needle)}s?(?![\\p{L}\\p{N}])`, 'u');
+  return pattern.test(haystack);
+}
+
 function findCanonicalGroup(term: string): string | null {
   const norm = normalize(term);
+  if (!norm) return null;
   for (const [group, synonyms] of Object.entries(ALLERGEN_KEYWORDS)) {
-    if (norm.includes(group) || group.includes(norm)) return group;
+    if (norm === normalize(group)) return group;
     for (const synonym of synonyms) {
-      const synNorm = normalize(synonym);
-      if (norm.includes(synNorm) || synNorm.includes(norm)) return group;
+      if (norm === normalize(synonym)) return group;
     }
   }
   return null;
@@ -152,15 +189,18 @@ export function expandRestrictionTerms(restriction: string): string[] {
     }
   }
 
-  return Array.from(terms).filter((t) => t.length >= MIN_TERM_LENGTH || t.length === norm.length);
+  return Array.from(terms).filter((term) => term.length >= MIN_TERM_LENGTH || term.length === norm.length);
 }
 
-function termsMatch(text: string, term: string): boolean {
-  if (!text || !term) return false;
-  if (term.length < MIN_TERM_LENGTH) {
-    return text === term || text.split(/\s+/).includes(term);
+function textMatchesRestriction(text: string, restriction: string): boolean {
+  if (expandRestrictionTerms(restriction).some((term) => textContainsRestrictionTerm(text, term))) {
+    return true;
   }
-  return text.includes(term);
+  const group = findCanonicalGroup(restriction);
+  if (!group) return false;
+  return Object.entries(DERIVED_ALLERGEN_TERMS).some(
+    ([phrase, groups]) => groups.includes(group) && textContainsRestrictionTerm(text, phrase),
+  );
 }
 
 /**
@@ -171,18 +211,15 @@ export function findAllergenViolations(ingredients: string[], restrictions: stri
   if (restrictions.length === 0 || ingredients.length === 0) return [];
 
   const uniqueRestrictions = Array.from(
-    new Set(restrictions.map((r) => r.trim()).filter(Boolean)),
+    new Set(restrictions.map((restriction) => restriction.trim()).filter(Boolean)),
   );
   const violations: string[] = [];
 
   for (const rawIngredient of ingredients) {
-    const ingredient = normalize(rawIngredient);
-    if (!ingredient) continue;
+    if (!rawIngredient.trim()) continue;
 
     for (const restriction of uniqueRestrictions) {
-      const terms = expandRestrictionTerms(restriction);
-      const matched = terms.some((term) => termsMatch(ingredient, term));
-      if (matched) {
+      if (textMatchesRestriction(rawIngredient, restriction)) {
         violations.push(`${restriction} → ${rawIngredient}`);
         break;
       }
@@ -197,7 +234,7 @@ export type RecipeForSafety = Pick<MealRecipe, 'title' | 'ingredients' | 'steps'
 /** Collect all searchable text from a recipe (ingredients, title, steps). */
 export function recipeTextFields(recipe: RecipeForSafety): string[] {
   return [
-    ...recipe.ingredients.map((i) => i.name),
+    ...recipe.ingredients.map((ingredient) => ingredient.name),
     recipe.title,
     ...(recipe.steps ?? []),
   ].filter(Boolean);
@@ -213,7 +250,7 @@ export function mergeAllergenRestrictions(...sources: (string[] | undefined)[]):
     new Set(
       sources
         .flatMap((list) => list ?? [])
-        .map((v) => v.trim())
+        .map((value) => value.trim())
         .filter(Boolean),
     ),
   );

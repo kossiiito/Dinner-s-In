@@ -18,17 +18,19 @@ import { PremiumCtaCard } from '@/features/home/components/PremiumCtaCard';
 import { usePantryStore } from '@/features/pantry/state/pantryStore';
 import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
 import { getUseSoonItems } from '@/features/pantry/utils/useSoonItems';
+import { keywordsForDietTags, mergeMealPreferences } from '@/features/preferences/mergeMealPreferences';
 import {
-  householdSizeBucket,
+  DEFAULT_SESSION_MEAL_PREFERENCES,
   servingsCountFromHousehold,
+  type MealPreferences,
 } from '@/features/preferences/mealPreferences';
 import { MealPreferencesSelector } from '@/features/preferences/components/MealPreferencesSelector';
 import {
   findAllergenViolations,
-  mergeAllergenRestrictions,
   recipeTextFields,
 } from '@/features/safety/allergenValidator';
-import { useShoppingList } from '@/features/shopping/hooks/useShoppingList';
+import { useActiveAllergenRestrictions } from '@/features/safety/useActiveAllergenRestrictions';
+import { readMutationError, useShoppingList } from '@/features/shopping/hooks/useShoppingList';
 import { NutritionStats } from '@/features/suggestions/components/NutritionStats';
 import { PantryModeSelector } from '@/features/suggestions/components/PantryModeSelector';
 import {
@@ -47,6 +49,7 @@ import { formatIngredientLine } from '@/features/suggestions/utils/formatIngredi
 import { assessPantryViability } from '@/features/suggestions/utils/pantryViability';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { NUTRITION_DISCLAIMER } from '@/shared/constants/legal';
+import { isImplicitlyAvailable, spiceLabelsForIds } from '@/shared/constants/spices';
 import { bg } from '@/shared/i18n/strings';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
@@ -66,6 +69,23 @@ import {
 
 type Props = BottomTabScreenProps<MainTabParamList, 'Suggestions'>;
 
+function generationErrorCopy(message: string): string {
+  if (message === 'TIMEOUT') return bg.suggestions.generationTimeout;
+  if (message === 'GENERATION_FAILED') return bg.suggestions.generationFailed;
+  if (message === 'ALLERGEN_VIOLATION') return bg.safety.allergenBlocked;
+  if (message === 'PREFERENCES_UNAVAILABLE') return bg.safety.preferencesUnavailable;
+  if (isQuotaExceededError(message)) return bg.suggestions.quotaExceeded;
+  if (message === 'Sign in required') return bg.suggestions.signIn;
+  if (
+    message.startsWith('Cannot reach Supabase') ||
+    message.startsWith('Supabase is not configured') ||
+    message.startsWith('EXPO_PUBLIC_SUPABASE_URL')
+  ) {
+    return message;
+  }
+  return bg.common.error;
+}
+
 export function SuggestionsScreen({ navigation, route }: Props) {
   const { palette } = useAppTheme();
   const { userId } = useAuthSession();
@@ -74,8 +94,9 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   const allergens = useOnboardingStore((s) => s.allergens);
   const goals = useOnboardingStore((s) => s.goals);
   const mealPreferences = useOnboardingStore((s) => s.mealPreferences);
-  const setMealPreferences = useOnboardingStore((s) => s.setMealPreferences);
+  const spiceRack = useOnboardingStore((s) => s.spiceRack);
   const storedServings = mealPreferences.servings?.[0];
+  const [sessionPreferences, setSessionPreferences] = useState<MealPreferences>(DEFAULT_SESSION_MEAL_PREFERENCES);
   const servingsTouched = useRef(false);
   const [servingsCount, setServingsCount] = useState(() => servingsCountFromHousehold(storedServings));
   const [pantryMode, setPantryMode] = useState<PantryMode>(
@@ -112,15 +133,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
 
   const useSoonItems = useMemo(() => getUseSoonItems(pantryItems), [pantryItems]);
 
-  const allergenRestrictions = useMemo(
-    () =>
-      mergeAllergenRestrictions(
-        allergens,
-        activeProfiles.flatMap((p) => p.allergies),
-        isDinnerShareHost && activeShareId ? dinnerShareSummary?.merged.allergens : undefined,
-      ),
-    [activeProfiles, activeShareId, allergens, dinnerShareSummary?.merged.allergens, isDinnerShareHost],
-  );
+  const { restrictions: allergenRestrictions, ready: restrictionsReady } = useActiveAllergenRestrictions();
 
   const generatedRecipe = generate.data?.status === 'success' ? generate.data : undefined;
 
@@ -130,10 +143,14 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   }, [allergenRestrictions, generatedRecipe]);
 
   const isRecipeUnsafe = allergenViolations.length > 0;
+  const recipeActionsBlocked = !restrictionsReady || isRecipeUnsafe;
 
   const missingIngredients = useMemo(
-    () => (generatedRecipe?.ingredients ?? []).filter((ing) => ing.from_pantry === false),
-    [generatedRecipe],
+    () =>
+      (generatedRecipe?.ingredients ?? []).filter(
+        (ing) => ing.from_pantry === false && !isImplicitlyAvailable(ing.name, spiceRack),
+      ),
+    [generatedRecipe, spiceRack],
   );
 
   const isUseSoonMode = pantryMode === 'use_soon';
@@ -147,12 +164,17 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   const favorited = isFavorite(recipeId);
   const canGenerate = Boolean(userId) && ingredients.length > 0;
   const parsedServings = Math.min(12, Math.max(1, servingsCount));
+  const mealPreferencesForGeneration = useMemo(
+    () => mergeMealPreferences(mealPreferences, sessionPreferences),
+    [mealPreferences, sessionPreferences],
+  );
   const generationContextKey = useMemo(
     () =>
       JSON.stringify({
         pantryIngredients,
         dietTags,
-        mealPreferences,
+        mealPreferences: mealPreferencesForGeneration,
+        spiceRack,
         allergens,
         goals,
         pantryMode,
@@ -176,7 +198,8 @@ export function SuggestionsScreen({ navigation, route }: Props) {
       dinnerShareSummary?.merged,
       goals,
       pantryIngredients,
-      mealPreferences,
+      mealPreferencesForGeneration,
+      spiceRack,
       pantryMode,
       parsedServings,
       isDinnerShareHost,
@@ -192,10 +215,6 @@ export function SuggestionsScreen({ navigation, route }: Props) {
     const clamped = Math.min(12, Math.max(1, next));
     servingsTouched.current = true;
     setServingsCount(clamped);
-    const bucket = householdSizeBucket(clamped);
-    if (mealPreferences.servings?.[0] !== bucket) {
-      setMealPreferences({ ...mealPreferences, servings: [bucket] });
-    }
   };
 
   const goToFamily = () => {
@@ -240,8 +259,10 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           diet: dietTags,
           allergens,
           goals,
-          meal_preferences: mealPreferences,
+          meal_preferences: mealPreferencesForGeneration,
+          available_spices: spiceLabelsForIds(spiceRack),
         },
+        keywords: keywordsForDietTags(dietTags),
         forceRefresh: options?.forceRefresh ?? false,
         extraRestrictions,
         sharedShareId: isDinnerShareHost ? activeShareId ?? undefined : undefined,
@@ -276,10 +297,43 @@ export function SuggestionsScreen({ navigation, route }: Props) {
     setExpanded(true);
   };
 
+  const showRecipeSafetyBlock = () => {
+    showAppDialog({
+      title: bg.suggestions.allergenWarningTitle,
+      message: restrictionsReady ? bg.suggestions.allergenWarningBody : bg.suggestions.restrictionsNotReady,
+    });
+  };
+
   const toggleFavorite = async () => {
     if (!recipeId) return;
-    if (favorited) await removeFavorite(recipeId);
-    else if (generatedRecipe) await addFavorite(recipeId, generatedRecipe);
+    if (favorited) {
+      await removeFavorite(recipeId);
+      return;
+    }
+    if (recipeActionsBlocked || !generatedRecipe) {
+      if (recipeActionsBlocked) showRecipeSafetyBlock();
+      return;
+    }
+    await addFavorite(recipeId, generatedRecipe);
+  };
+
+  const reportAddedItems = (names: string[]) => {
+    void addManyItems(names)
+      .then((addedCount) => {
+        showAppDialog({
+          title: bg.shopping.title,
+          message:
+            addedCount === 0
+              ? bg.suggestions.addMissingAlreadyThere
+              : bg.suggestions.addMissingSuccess.replace('{count}', String(addedCount)),
+        });
+      })
+      .catch((error: unknown) => {
+        showAppDialog({
+          title: bg.shopping.title,
+          message: readMutationError(error, bg.common.error),
+        });
+      });
   };
 
   const handleAddBasicsToShopping = () => {
@@ -288,17 +342,14 @@ export function SuggestionsScreen({ navigation, route }: Props) {
       showAppDialog({ title: bg.shopping.title, message: bg.suggestions.addMissingSignIn });
       return;
     }
-    void addManyItems(pantryBlock.recommended_staples)
-      .then((addedCount) => {
-        showAppDialog({
-          title: bg.shopping.title,
-          message: bg.suggestions.addMissingSuccess.replace('{count}', String(addedCount)),
-        });
-      })
-      .catch(() => undefined);
+    reportAddedItems(pantryBlock.recommended_staples);
   };
 
   const handleAddMissingToShopping = () => {
+    if (recipeActionsBlocked) {
+      showRecipeSafetyBlock();
+      return;
+    }
     if (missingIngredients.length === 0) {
       showAppDialog({ title: bg.shopping.title, message: bg.suggestions.addMissingEmpty });
       return;
@@ -307,20 +358,18 @@ export function SuggestionsScreen({ navigation, route }: Props) {
       showAppDialog({ title: bg.shopping.title, message: bg.suggestions.addMissingSignIn });
       return;
     }
-    const names = missingIngredients.map((ing) => ing.name);
-    void addManyItems(names)
-      .then((addedCount) => {
-        showAppDialog({
-          title: bg.shopping.title,
-          message: bg.suggestions.addMissingSuccess.replace('{count}', String(addedCount)),
-        });
-      })
-      .catch(() => undefined);
+    const names = missingIngredients
+      .map((ing) => ing.name)
+      .filter((name) => !isImplicitlyAvailable(name, spiceRack));
+    if (names.length === 0) {
+      showAppDialog({ title: bg.shopping.title, message: bg.suggestions.addMissingEmpty });
+      return;
+    }
+    reportAddedItems(names);
   };
 
   const errorMsg = generate.error instanceof Error ? generate.error.message : '';
   const isQuotaError = isQuotaExceededError(errorMsg);
-  const isAllergenServerError = errorMsg === 'ALLERGEN_VIOLATION';
   const generation = useRecipeGenerationProgress(
     generate.isPending
       ? 'pending'
@@ -409,9 +458,8 @@ export function SuggestionsScreen({ navigation, route }: Props) {
 
         <MealPreferencesSelector
           layout="generate"
-          value={mealPreferences}
-          onChange={setMealPreferences}
-          surfaceColor={palette.background}
+          value={sessionPreferences}
+          onChange={setSessionPreferences}
         />
 
         <ServingsStepper value={servingsCount} onChange={updateServings} />
@@ -427,7 +475,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
         {generate.error && !isQuotaError ? (
           <Card>
             <AppText style={{ color: palette.danger }}>
-              {isAllergenServerError ? bg.safety.allergenBlocked : errorMsg || bg.common.error}
+              {generationErrorCopy(errorMsg)}
             </AppText>
           </Card>
         ) : null}
@@ -509,7 +557,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
               {recipeId ? (
                 <Pressable
                   onPress={() => void toggleFavorite()}
-                  disabled={isToggling}
+                  disabled={isToggling || (!favorited && recipeActionsBlocked)}
                   accessibilityRole="button"
                   accessibilityLabel={favorited ? bg.suggestions.unfavorite : bg.suggestions.favorite}
                   accessibilityState={{ disabled: isToggling, selected: favorited }}
@@ -582,10 +630,11 @@ export function SuggestionsScreen({ navigation, route }: Props) {
               <PrimaryButton
                 title={bg.suggestions.addMissingToShopping}
                 variant="secondary"
+                iconName="cart-outline"
                 loading={isAddingMany}
-                disabled={isAddingMany}
+                disabled={isAddingMany || recipeActionsBlocked}
                 onPress={handleAddMissingToShopping}
-                style={{ marginTop: spacing.md }}
+                style={{ marginTop: spacing.md, borderWidth: 1, borderColor: palette.textMuted }}
               />
             ) : null}
 
@@ -593,23 +642,25 @@ export function SuggestionsScreen({ navigation, route }: Props) {
               title={bg.suggestions.startCooking}
               variant="primary"
               loading={isDeducting}
-              disabled={isDeducting || isRecipeUnsafe}
+              disabled={isDeducting || recipeActionsBlocked}
               onPress={() =>
                 startCooking(generatedRecipe.ingredients, {
                   id: generatedRecipe.id,
                   title: generatedRecipe.title,
                   servings: generatedRecipe.servings,
                   nutrition_per_100g: generatedRecipe.nutrition_per_100g,
+                  steps: generatedRecipe.steps,
                 })
               }
               style={{ marginTop: spacing.md }}
             />
             <PrimaryButton
               title={bg.suggestions.regenerate}
-              variant="ghost"
+              variant="secondary"
+              iconName="refresh-outline"
               disabled={!canGenerate || generation.busy}
               onPress={() => handleGenerate({ forceRefresh: true })}
-              style={{ marginTop: spacing.sm }}
+              style={{ marginTop: spacing.sm, borderWidth: 1, borderColor: palette.textMuted }}
             />
           </Card>
         ) : null}

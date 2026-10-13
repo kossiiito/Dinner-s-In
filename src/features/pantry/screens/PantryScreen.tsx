@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { MainTabParamList } from '@/app/navigation/types';
 import { AddPantryItemModal, type AddPantryItemResult } from '@/features/pantry/components/AddPantryItemModal';
+import { PantryItemIcon } from '@/features/pantry/components/PantryItemIcon';
 import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
 import type { PantryItem, PantryUnit } from '@/features/pantry/state/pantryStore';
 import {
@@ -22,7 +23,6 @@ import {
   type PantryListFilter,
   type QuickAddItem,
 } from '@/features/pantry/utils/pantryDisplay';
-import { getPantryItemEmoji } from '@/features/pantry/utils/pantryItemEmoji';
 import { bg } from '@/shared/i18n/strings';
 import { palettes } from '@/shared/theme/colors';
 import { subtleShadow } from '@/shared/theme/shadows';
@@ -123,7 +123,7 @@ export function PantryRow({
         ]}
       >
         <View style={[styles.itemIcon, { backgroundColor: iconBackground }]}>
-          <AppText style={styles.itemEmoji}>{getPantryItemEmoji(item)}</AppText>
+          <PantryItemIcon name={item.name} category={item.category} size={24} />
         </View>
         <View style={styles.itemDetails}>
           <AppText variant="cardTitle" numberOfLines={1}>
@@ -382,9 +382,7 @@ export function PantryScreen({ navigation }: Props) {
                   { backgroundColor: scheme === 'dark' ? palette.border : palette.cream, borderColor: palette.border },
                 ]}
               >
-                <AppText style={styles.quickEmoji}>
-                  {getPantryItemEmoji({ id: preset.name, name: preset.name, category: preset.category })}
-                </AppText>
+                <PantryItemIcon name={preset.name} category={preset.category} size={16} />
                 <AppText style={{ color: palette.text }}>{preset.name}</AppText>
                 <View style={[styles.plusBadge, { backgroundColor: palette.primary }]}>
                   <AppText style={styles.plusLabel}>+</AppText>
@@ -428,11 +426,23 @@ export function PantryScreen({ navigation }: Props) {
         ListEmptyComponent={
           <Card style={styles.empty}>
             <View style={[styles.emptyIcon, { backgroundColor: palette.primaryMuted }]}>
-              <AppText style={{ fontSize: 40 }}>🧺</AppText>
+              <Image
+                source={require('../../../../assets/pantry-icons/basket.png')}
+                style={styles.emptyGlyph}
+                resizeMode="contain"
+                accessible={false}
+                importantForAccessibility="no"
+                accessibilityElementsHidden
+              />
             </View>
             <AppText variant="subtitle" style={{ textAlign: 'center' }}>
               {items.length === 0 ? bg.pantry.emptyTitle : bg.pantry.noSearchResults}
             </AppText>
+            {items.length === 0 ? (
+              <AppText variant="muted" style={{ textAlign: 'center' }}>
+                {bg.pantry.emptySub}
+              </AppText>
+            ) : null}
           </Card>
         }
         contentContainerStyle={[
@@ -631,7 +641,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
   },
-  quickEmoji: { fontSize: 16, lineHeight: 20 },
   plusBadge: {
     width: 22,
     height: 22,
@@ -650,6 +659,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  emptyGlyph: { width: 48, height: 48 },
   modalLayer: { flex: 1 },
   swipeContainer: { borderRadius: radius.xl },
   item: {
@@ -668,7 +678,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: spacing.md,
   },
-  itemEmoji: { fontSize: 24, lineHeight: 30 },
   itemDetails: { flex: 1, gap: spacing.xs },
   expiryBadge: {
     alignSelf: 'flex-start',

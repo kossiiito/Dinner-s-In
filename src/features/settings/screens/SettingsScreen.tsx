@@ -3,10 +3,15 @@ import React, { useEffect, useState } from 'react';
 import { Linking, Pressable, StyleSheet, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 
-import { MIN_PASSWORD_LENGTH, useAuthActions } from '@/features/auth/hooks/useAuthActions';
+import { hasEmailIdentity, signInMethodSummary } from '@/features/auth/accountSignInMethods';
+import { useAuthActions } from '@/features/auth/hooks/useAuthActions';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { PremiumCtaCard } from '@/features/home/components/PremiumCtaCard';
+import { GoalSelector } from '@/features/onboarding/components/GoalSelector';
+import { AllergenTagField } from '@/features/preferences/components/AllergenTagField';
+import { DietTagSelector } from '@/features/preferences/components/DietTagSelector';
 import { MealPreferencesSelector } from '@/features/preferences/components/MealPreferencesSelector';
+import { SpiceRackModal } from '@/features/preferences/components/SpiceRackModal';
 import { usePreferencesSync } from '@/features/preferences/hooks/usePreferencesSync';
 import type { MealPreferences } from '@/features/preferences/mealPreferences';
 import { DeleteAccountModal } from '@/features/settings/components/DeleteAccountModal';
@@ -18,6 +23,7 @@ import {
   resetAdsConsentForTesting,
 } from '@/shared/ads/adsConsent';
 import { env } from '@/shared/api/env';
+import { spiceLabelsForIds } from '@/shared/constants/spices';
 import { bg } from '@/shared/i18n/strings';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
 import { subtleShadow } from '@/shared/theme/shadows';
@@ -31,6 +37,7 @@ import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { ThemeToggle } from '@/shared/ui/ThemeToggle';
 
 function open(url: string) {
+  if (!url.startsWith('https://')) return;
   void Linking.openURL(url);
 }
 
@@ -144,29 +151,33 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
   const { palette } = useAppTheme();
   const { user, signOut } = useAuthSession();
   const allergens = useOnboardingStore((s) => s.allergens);
+  const dietTags = useOnboardingStore((s) => s.dietTags);
   const mealPreferences = useOnboardingStore((s) => s.mealPreferences);
+  const spiceRack = useOnboardingStore((s) => s.spiceRack);
+  const goals = useOnboardingStore((s) => s.goals);
   const setAllergens = useOnboardingStore((s) => s.setAllergens);
+  const setDietTags = useOnboardingStore((s) => s.setDietTags);
   const setMealPreferences = useOnboardingStore((s) => s.setMealPreferences);
+  const setSpiceRack = useOnboardingStore((s) => s.setSpiceRack);
+  const setGoals = useOnboardingStore((s) => s.setGoals);
   const { syncNow, isSyncing, error: preferencesError } = usePreferencesSync();
-  const [allergenText, setAllergenText] = useState('');
+  const [draftAllergens, setDraftAllergens] = useState<string[]>(allergens);
+  const [draftDietTags, setDraftDietTags] = useState<string[]>(dietTags);
   const [draftMealPreferences, setDraftMealPreferences] = useState<MealPreferences>(mealPreferences);
   const [preferencesMessage, setPreferencesMessage] = useState<string | null>(null);
-  const { updatePassword } = useAuthActions();
+  const { requestPasswordReset } = useAuthActions();
   const [planTier, setPlanTier] = useState('free');
   const [restoring, setRestoring] = useState(false);
 
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [passwordBusy, setPasswordBusy] = useState(false);
-  const [passwordMessage, setPasswordMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(
-    null,
-  );
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetMessage, setResetMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [promoCode, setPromoCode] = useState('');
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoMessage, setPromoMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [spiceRackOpen, setSpiceRackOpen] = useState(false);
   const { deleteAccount, isDeleting, error: deleteError, clearError } = useDeleteAccount();
 
   const [adPrivacyAvailable, setAdPrivacyAvailable] = useState(false);
@@ -177,9 +188,10 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
   } | null>(null);
 
   useEffect(() => {
-    setAllergenText(allergens.join(', '));
+    setDraftAllergens(allergens);
+    setDraftDietTags(dietTags);
     setDraftMealPreferences(mealPreferences);
-  }, [allergens, mealPreferences]);
+  }, [allergens, dietTags, mealPreferences]);
 
   useEffect(() => {
     const billing = getBillingService();
@@ -230,7 +242,8 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
 
   const savePreferences = () => {
     setPreferencesMessage(null);
-    setAllergens(allergenText.split(',').map((item) => item.trim()).filter(Boolean));
+    setAllergens(draftAllergens);
+    setDietTags(draftDietTags);
     setMealPreferences(draftMealPreferences);
     void syncNow()
       .then(() => setPreferencesMessage('Preferences saved.'))
@@ -263,28 +276,21 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
       .finally(() => setPromoBusy(false));
   };
 
-  const handleSetPassword = () => {
-    if (newPassword.length < MIN_PASSWORD_LENGTH) {
-      setPasswordMessage({ type: 'error', text: bg.auth.passwordMin });
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordMessage({ type: 'error', text: bg.auth.passwordMismatch });
-      return;
-    }
-    setPasswordBusy(true);
-    setPasswordMessage(null);
-    void updatePassword(newPassword)
-      .then(() => {
-        setNewPassword('');
-        setConfirmPassword('');
-        setPasswordMessage({ type: 'success', text: bg.settings.setPasswordSuccess });
-      })
+  const handleResetPassword = () => {
+    const email = user?.email;
+    if (!email || resetBusy) return;
+    setResetBusy(true);
+    setResetMessage(null);
+    void requestPasswordReset(email)
+      .then(() => setResetMessage({ type: 'success', text: bg.auth.resetEmailSent }))
       .catch((e: unknown) =>
-        setPasswordMessage({ type: 'error', text: e instanceof Error ? e.message : bg.common.error }),
+        setResetMessage({ type: 'error', text: e instanceof Error ? e.message : bg.common.error }),
       )
-      .finally(() => setPasswordBusy(false));
+      .finally(() => setResetBusy(false));
   };
+
+  const signInMethods = signInMethodSummary(user);
+  const canResetPassword = hasEmailIdentity(user);
 
   const openDeleteModal = () => {
     clearError();
@@ -307,51 +313,29 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
           <AppText variant="muted">
             {user?.email ? `${bg.settings.signedIn} ${user.email}` : bg.settings.guestAccount}
           </AppText>
-          {user?.email ? (
+          {signInMethods ? (
+            <AppText variant="muted">
+              {bg.settings.signedInWith} {signInMethods}
+            </AppText>
+          ) : null}
+          {canResetPassword ? (
             <View style={styles.passwordBlock}>
-              <AppText variant="subtitle">{bg.settings.setPasswordTitle}</AppText>
-              <Input
-                label={bg.auth.password}
-                value={newPassword}
-                onChangeText={(v) => {
-                  setNewPassword(v);
-                  setPasswordMessage(null);
-                }}
-                placeholder={bg.settings.passwordPlaceholder}
-                autoCapitalize="none"
-                secureTextEntry
-                autoComplete="new-password"
-                textContentType="newPassword"
-              />
-              <Input
-                label="Confirm password"
-                value={confirmPassword}
-                onChangeText={(v) => {
-                  setConfirmPassword(v);
-                  setPasswordMessage(null);
-                }}
-                placeholder="Confirm password"
-                autoCapitalize="none"
-                secureTextEntry
-                autoComplete="new-password"
-                textContentType="newPassword"
-              />
               <PrimaryButton
-                title={passwordBusy ? bg.settings.setPasswordSaving : 'Change password'}
+                title={resetBusy ? bg.settings.resetPasswordSending : bg.settings.resetPassword}
                 variant="secondary"
-                loading={passwordBusy}
-                disabled={passwordBusy}
-                onPress={handleSetPassword}
+                loading={resetBusy}
+                disabled={resetBusy}
+                onPress={handleResetPassword}
                 style={{ borderWidth: 1, borderColor: palette.textMuted }}
               />
-              {passwordMessage ? (
+              {resetMessage ? (
                 <AppText
                   variant="caption"
                   style={{
-                    color: passwordMessage.type === 'error' ? palette.danger : palette.success,
+                    color: resetMessage.type === 'error' ? palette.danger : palette.success,
                   }}
                 >
-                  {passwordMessage.text}
+                  {resetMessage.text}
                 </AppText>
               ) : null}
             </View>
@@ -360,18 +344,82 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
       </View>
 
       <View style={styles.section}>
-        <SectionLabel>Meal preferences</SectionLabel>
+        <SectionLabel>{bg.settings.spiceRack}</SectionLabel>
         <Card>
-          <MealPreferencesSelector value={draftMealPreferences} onChange={setDraftMealPreferences} />
-          <Input
-            label={bg.onboarding.allergens}
-            value={allergenText}
-            onChangeText={(value) => {
-              setAllergenText(value);
-              setPreferencesMessage(null);
-            }}
-            placeholder={bg.onboarding.allergensPlaceholder}
-          />
+          <View style={styles.spiceRack}>
+            <AppText variant="muted">
+              {spiceRack.length === 0 ? bg.settings.spiceRackEmpty : spiceLabelsForIds(spiceRack).join(', ')}
+            </AppText>
+            <PrimaryButton
+              title={bg.settings.spiceRackOpen}
+              variant="secondary"
+              onPress={() => setSpiceRackOpen(true)}
+              style={{ borderWidth: 1, borderColor: palette.textMuted }}
+            />
+          </View>
+        </Card>
+        <SpiceRackModal
+          visible={spiceRackOpen}
+          selectedIds={spiceRack}
+          onChange={setSpiceRack}
+          onClose={() => setSpiceRackOpen(false)}
+        />
+      </View>
+
+      <View style={styles.section}>
+        <SectionLabel>{bg.suggestions.mealPreferences}</SectionLabel>
+        <View style={styles.preferenceStack}>
+          <Card>
+            <View style={styles.preferenceCard}>
+              <AppText variant="label">{bg.settings.goals}</AppText>
+              <GoalSelector value={goals} onChange={setGoals} />
+            </View>
+          </Card>
+          <Card>
+            <View style={styles.preferenceCard}>
+              <AppText variant="label">{bg.settings.dietaryAndAllergies}</AppText>
+              <DietTagSelector
+                value={draftDietTags}
+                onChange={(value) => {
+                  setDraftDietTags(value);
+                  setPreferencesMessage(null);
+                }}
+              />
+              <AllergenTagField
+                value={draftAllergens}
+                onChange={(value) => {
+                  setDraftAllergens(value);
+                  setPreferencesMessage(null);
+                }}
+              />
+            </View>
+          </Card>
+          <Card>
+            <View style={styles.preferenceCard}>
+              <AppText variant="label">{bg.settings.kitchenAndHousehold}</AppText>
+              <MealPreferencesSelector
+                groupIds={['servings', 'equipment']}
+                value={draftMealPreferences}
+                onChange={(value) => {
+                  setDraftMealPreferences(value);
+                  setPreferencesMessage(null);
+                }}
+              />
+            </View>
+          </Card>
+          <Card>
+            <View style={styles.preferenceCard}>
+              <AppText variant="label">{bg.settings.tasteAndBudget}</AppText>
+              <MealPreferencesSelector
+                groupIds={['cuisine', 'spice_level', 'budget']}
+                value={draftMealPreferences}
+                onChange={(value) => {
+                  setDraftMealPreferences(value);
+                  setPreferencesMessage(null);
+                }}
+              />
+            </View>
+          </Card>
           <PrimaryButton
             title="Save preferences"
             variant="brass"
@@ -383,9 +431,10 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
             title={bg.common.cancel}
             variant="secondary"
             disabled={isSyncing}
-            style={{ borderWidth: 1, borderColor: palette.textMuted, marginTop: spacing.md }}
+            style={{ borderWidth: 1, borderColor: palette.textMuted }}
             onPress={() => {
-              setAllergenText(allergens.join(', '));
+              setDraftAllergens(allergens);
+              setDraftDietTags(dietTags);
               setDraftMealPreferences(mealPreferences);
               setPreferencesMessage(null);
             }}
@@ -396,7 +445,7 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
               {preferencesError instanceof Error ? preferencesError.message : bg.common.error}
             </AppText>
           ) : null}
-        </Card>
+        </View>
       </View>
 
       <View style={styles.section}>
@@ -572,6 +621,9 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
 const styles = StyleSheet.create({
   wrap: { gap: spacing.lg },
   section: { gap: spacing.sm },
+  preferenceStack: { gap: spacing.md },
+  preferenceCard: { gap: spacing.md },
+  spiceRack: { gap: spacing.md },
   themeRow: {
     minHeight: 52,
     flexDirection: 'row',

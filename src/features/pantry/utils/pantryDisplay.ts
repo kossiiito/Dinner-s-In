@@ -91,8 +91,16 @@ export function expiringPantryIds(items: PantryItem[]): Set<string> {
   return new Set(getUseSoonItems(items).map((item) => item.id));
 }
 
+export function inferPantryCategory(name: string): string | undefined {
+  if (nameHas(name, NAME_KEYWORDS.produce)) return 'produce';
+  if (nameHas(name, NAME_KEYWORDS.dairy) || hasEgg(name)) return 'dairy';
+  if (nameHas(name, NAME_KEYWORDS.bakery)) return 'bakery';
+  if (nameHas(name, NAME_KEYWORDS.meat)) return 'meat';
+  return undefined;
+}
+
 export function pantryIconTone(item: Pick<PantryItem, 'name' | 'category'>): PantryIconTone {
-  const category = item.category ?? inferredCategory(item.name);
+  const category = item.category ?? inferPantryCategory(item.name);
   if (category === 'produce') return 'produce';
   if (category === 'dairy' || category === 'bakery') return 'warm';
   if (category === 'meat') return 'meat';
@@ -102,14 +110,6 @@ export function pantryIconTone(item: Pick<PantryItem, 'name' | 'category'>): Pan
 function matchesCategory(item: PantryItem, category: string, keywords: readonly string[]): boolean {
   if (item.category) return item.category === category;
   return nameHas(item.name, keywords) || (category === 'dairy' && hasEgg(item.name));
-}
-
-function inferredCategory(name: string): string | undefined {
-  if (nameHas(name, NAME_KEYWORDS.produce)) return 'produce';
-  if (nameHas(name, NAME_KEYWORDS.dairy) || hasEgg(name)) return 'dairy';
-  if (nameHas(name, NAME_KEYWORDS.bakery)) return 'bakery';
-  if (nameHas(name, NAME_KEYWORDS.meat)) return 'meat';
-  return undefined;
 }
 
 function nameHas(name: string, keywords: readonly string[]): boolean {

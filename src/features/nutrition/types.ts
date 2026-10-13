@@ -1,4 +1,4 @@
-export type Sex = 'male' | 'female';
+export type Sex = 'male' | 'female' | 'unspecified';
 export type NutritionGoal = 'lose_weight' | 'maintain' | 'gain_muscle';
 export type ActivityLevel = 'sedentary' | 'light' | 'moderate' | 'active' | 'very_active';
 

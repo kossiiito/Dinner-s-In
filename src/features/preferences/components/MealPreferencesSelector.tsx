@@ -1,13 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSpring } from 'react-native-reanimated';
 
 import {
   MEAL_PREFERENCE_GROUPS,
+  PERSISTENT_MEAL_PREFERENCE_IDS,
   type MealPreferenceGroupId,
   type MealPreferences,
+  type PersistentMealPreferenceGroupId,
   toggleMealPreference,
 } from '@/features/preferences/mealPreferences';
 import { bg } from '@/shared/i18n/strings';
@@ -22,147 +23,60 @@ import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 type Props = {
   value: MealPreferences;
   onChange: (value: MealPreferences) => void;
-  /** Color behind the chip row, so the edge fade matches the card or screen. */
-  surfaceColor?: string;
-  /** Ideas uses a lighter layout. Settings and onboarding keep the full selector. */
+  /** Ideas keeps one-time filters. Settings passes persistent group ids. */
   layout?: 'full' | 'generate';
+  groupIds?: readonly PersistentMealPreferenceGroupId[];
 };
-
-const PREFERENCE_SECTIONS: readonly {
-  id: string;
-  title: string;
-  groupIds: readonly MealPreferenceGroupId[];
-}[] = [
-  {
-    id: 'diet',
-    title: 'Core diet',
-    groupIds: ['cuisine', 'meal_type', 'nutrition_focus'],
-  },
-  {
-    id: 'cooking',
-    title: 'Cooking',
-    groupIds: ['cooking_time', 'difficulty', 'equipment', 'cooking_style'],
-  },
-  {
-    id: 'details',
-    title: 'Details',
-    groupIds: ['spice_level', 'budget', 'servings'],
-  },
-];
 
 const COOKING_TIME_OPTIONS = ['Up to 15 min', 'Up to 30 min', 'Up to 45 min', '45+ min'] as const;
 const COOKING_TIME_BADGES = ['15 min', '30 min', '45 min', '45+ min'] as const;
-const FADE_WIDTH = 32;
 const THUMB_SIZE = 24;
 const BADGE_WIDTH = 76;
 
-export function MealPreferencesSelector({ value, onChange, surfaceColor, layout = 'full' }: Props) {
+export function MealPreferencesSelector({ value, onChange, layout = 'full', groupIds }: Props) {
   if (layout === 'generate') {
     return <GenerateMealPreferences value={value} onChange={onChange} />;
   }
-  return <FullMealPreferencesSelector value={value} onChange={onChange} surfaceColor={surfaceColor} />;
+  return (
+    <PreferenceGroupList
+      groupIds={groupIds ?? PERSISTENT_MEAL_PREFERENCE_IDS}
+      value={value}
+      onChange={onChange}
+    />
+  );
 }
 
-function FullMealPreferencesSelector({ value, onChange, surfaceColor }: Omit<Props, 'layout'>) {
-  const { palette } = useAppTheme();
-  const fadeColor = surfaceColor ?? palette.card;
-  const [customOpen, setCustomOpen] = useState(false);
-  const [customText, setCustomText] = useState('');
-
-  const addCustom = () => {
-    const next = customText.trim();
-    if (!next || next.length > 40) {
-      showAppDialog({
-        title: bg.suggestions.customPreferenceTitle,
-        message: bg.suggestions.customPreferenceInvalid,
-      });
-      return;
-    }
-    const custom = value.custom ?? [];
-    if (custom.some((item) => item.toLowerCase() === next.toLowerCase())) {
-      setCustomOpen(false);
-      setCustomText('');
-      return;
-    }
-    onChange({ ...value, custom: [...custom, next] });
-    setCustomOpen(false);
-    setCustomText('');
-  };
-
+export function PreferenceGroupList({
+  groupIds,
+  value,
+  onChange,
+}: {
+  groupIds: readonly PersistentMealPreferenceGroupId[];
+  value: MealPreferences;
+  onChange: (value: MealPreferences) => void;
+}) {
   return (
     <View style={styles.container}>
-      <AppText variant="label">{bg.suggestions.mealPreferences}</AppText>
-      {PREFERENCE_SECTIONS.map((section) => (
-        <View key={section.id} style={styles.section}>
-          <AppText variant="label">{section.title}</AppText>
-          {section.groupIds.map((groupId) => {
-            const group = MEAL_PREFERENCE_GROUPS.find((item) => item.id === groupId);
-            if (!group) return null;
-            return (
-              <View key={group.id} style={styles.group}>
-                <AppText variant="label">{group.label}</AppText>
-                {group.id === 'cooking_time' ? (
-                  <CookingTimeSlider
-                    value={value.cooking_time?.[0]}
-                    surfaceColor={fadeColor}
-                    onChange={(option) => onChange({ ...value, cooking_time: [option] })}
-                  />
-                ) : (
-                  <PreferenceOptionRow fadeColor={fadeColor}>
-                    {orderedOptions(group).map((option) => (
-                      <PreferenceChip
-                        key={option}
-                        label={option}
-                        selected={(value[group.id] ?? []).includes(option)}
-                        accessibilityRole={group.mode === 'single' ? 'radio' : 'button'}
-                        onPress={() => onChange(toggleMealPreference(value, group.id, option))}
-                      />
-                    ))}
-                  </PreferenceOptionRow>
-                )}
-              </View>
-            );
-          })}
-          {section.id === 'details' ? (
-            <PreferenceOptionRow fadeColor={fadeColor}>
-              {(value.custom ?? []).map((item) => (
+      {groupIds.map((groupId) => {
+        const group = MEAL_PREFERENCE_GROUPS.find((item) => item.id === groupId);
+        if (!group) return null;
+        return (
+          <View key={group.id} style={styles.group}>
+            <AppText variant="label">{group.label}</AppText>
+            <View style={styles.wrapChips}>
+              {group.options.map((option) => (
                 <PreferenceChip
-                  key={item}
-                  label={`${item} ×`}
-                  selected
-                  onPress={() =>
-                    onChange({ ...value, custom: (value.custom ?? []).filter((entry) => entry !== item) })
-                  }
+                  key={option}
+                  label={option}
+                  selected={(value[group.id] ?? []).includes(option)}
+                  accessibilityRole={group.mode === 'single' ? 'radio' : 'button'}
+                  onPress={() => onChange(toggleMealPreference(value, group.id, option))}
                 />
               ))}
-              <PreferenceChip label={bg.suggestions.addCustomPreference} onPress={() => setCustomOpen(true)} />
-            </PreferenceOptionRow>
-          ) : null}
-        </View>
-      ))}
-      <Modal visible={customOpen} transparent animationType="fade" onRequestClose={() => setCustomOpen(false)}>
-        <View style={styles.overlay}>
-          <View style={[styles.modal, { backgroundColor: palette.surface }]}>
-            <AppText variant="subtitle">{bg.suggestions.customPreferenceTitle}</AppText>
-            <AppText variant="muted" style={{ marginTop: spacing.xs }}>
-              {bg.suggestions.customPreferenceHint}
-            </AppText>
-            <TextInput
-              value={customText}
-              onChangeText={setCustomText}
-              placeholder={bg.suggestions.customPreferencePlaceholder}
-              placeholderTextColor={palette.textMuted}
-              maxLength={40}
-              autoFocus
-              style={[styles.input, { color: palette.text, borderColor: palette.border, backgroundColor: palette.card }]}
-            />
-            <PrimaryButton title={bg.suggestions.addCustomPreference} variant="brass" onPress={addCustom} />
-            <Pressable onPress={() => setCustomOpen(false)} style={styles.cancel} accessibilityRole="button">
-              <AppText variant="label">{bg.common.cancel}</AppText>
-            </Pressable>
+            </View>
           </View>
-        </View>
-      </Modal>
+        );
+      })}
     </View>
   );
 }
@@ -188,14 +102,16 @@ type PreferenceChipProps = {
   selected?: boolean;
   onPress: () => void;
   accessibilityRole?: 'button' | 'radio';
+  accessibilityLabel?: string;
   roomy?: boolean;
 };
 
-function PreferenceChip({
+export function PreferenceChip({
   label,
   selected,
   onPress,
   accessibilityRole = 'button',
+  accessibilityLabel,
   roomy,
 }: PreferenceChipProps) {
   const { palette, scheme } = useAppTheme();
@@ -210,7 +126,7 @@ function PreferenceChip({
       }}
       hitSlop={{ top: spacing.xs, bottom: spacing.xs }}
       accessibilityRole={accessibilityRole}
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected: active }}
       style={({ pressed }) => [
         styles.chip,
@@ -233,48 +149,6 @@ function PreferenceChip({
         {label}
       </AppText>
     </Pressable>
-  );
-}
-
-function PreferenceOptionRow({
-  fadeColor,
-  children,
-}: {
-  fadeColor: string;
-  children: React.ReactNode;
-}) {
-  const widths = useRef({ view: 0, content: 0 });
-  const [overflow, setOverflow] = useState(false);
-
-  const sync = (view: number, content: number) => {
-    widths.current = { view, content };
-    const next = view > 0 && content - FADE_WIDTH > view + 1;
-    setOverflow((current) => (current === next ? current : next));
-  };
-
-  return (
-    <View
-      onLayout={(event) => sync(event.nativeEvent.layout.width, widths.current.content)}
-    >
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        decelerationRate="fast"
-        contentContainerStyle={styles.horizontalChips}
-        onContentSizeChange={(width) => sync(widths.current.view, width)}
-      >
-        {children}
-      </ScrollView>
-      {overflow ? (
-        <LinearGradient
-          pointerEvents="none"
-          colors={['transparent', fadeColor]}
-          start={{ x: 0, y: 0.5 }}
-          end={{ x: 1, y: 0.5 }}
-          style={styles.fade}
-        />
-      ) : null}
-    </View>
   );
 }
 
@@ -404,6 +278,7 @@ function GenerateMealPreferences({
   const [moreOpen, setMoreOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [customText, setCustomText] = useState('');
+  const [mealTypeUsesChips, setMealTypeUsesChips] = useState(false);
   const timeIndex = Math.max(
     0,
     COOKING_TIME_OPTIONS.indexOf(value.cooking_time?.[0] as (typeof COOKING_TIME_OPTIONS)[number]),
@@ -452,7 +327,7 @@ function GenerateMealPreferences({
     );
   };
 
-  const segment = (groupId: MealPreferenceGroupId) => {
+  const segment = (groupId: MealPreferenceGroupId, onOverflow?: () => void) => {
     const group = MEAL_PREFERENCE_GROUPS.find((item) => item.id === groupId);
     if (!group) return null;
     return (
@@ -463,7 +338,35 @@ function GenerateMealPreferences({
           value={(value[group.id] ?? [])[0]}
           accessibilityLabel={group.label}
           onChange={(option) => onChange({ ...value, [group.id]: [option] })}
+          onOverflow={onOverflow}
         />
+      </View>
+    );
+  };
+
+  const mealType = () => {
+    if (!mealTypeUsesChips) return segment('meal_type', () => setMealTypeUsesChips(true));
+    const group = MEAL_PREFERENCE_GROUPS.find((item) => item.id === 'meal_type');
+    if (!group) return null;
+    const selected = value.meal_type?.[0];
+    return (
+      <View key={group.id} style={styles.generateField}>
+        <AppText variant="label">{group.label}</AppText>
+        <View accessibilityRole="radiogroup" accessibilityLabel={group.label} style={styles.wrapChips}>
+          {group.options.map((option) => (
+            <PreferenceChip
+              key={option}
+              roomy
+              label={option}
+              selected={option === selected}
+              accessibilityRole="radio"
+              onPress={() => {
+                if (option === selected) return;
+                onChange({ ...value, meal_type: [option] });
+              }}
+            />
+          ))}
+        </View>
       </View>
     );
   };
@@ -472,15 +375,12 @@ function GenerateMealPreferences({
     <View style={styles.generate}>
       <View style={styles.generateSection}>
         <SectionHeading title={bg.suggestions.dietaryRequirements} />
-        {chips('cuisine')}
-        {chips('meal_type')}
-        {chips('nutrition_focus')}
+        {mealType()}
       </View>
 
       <View style={styles.generateSection}>
         <SectionHeading title={bg.suggestions.cookingPreferences} />
         {segment('difficulty')}
-        {segment('budget')}
         <View style={styles.generateField}>
           <View style={styles.inlineLabel}>
             <AppText variant="label">{bg.suggestions.cookingTime}</AppText>
@@ -514,8 +414,6 @@ function GenerateMealPreferences({
         </Pressable>
         {moreOpen ? (
           <View style={styles.generateSection}>
-            {segment('spice_level')}
-            {chips('equipment')}
             {chips('cooking_style')}
             <View style={styles.wrapChips}>
               {(value.custom ?? []).map((item) => (
@@ -566,16 +464,18 @@ function GenerateMealPreferences({
   );
 }
 
-function SegmentedControl({
+export function SegmentedControl({
   options,
   value,
   onChange,
   accessibilityLabel,
+  onOverflow,
 }: {
   options: readonly string[];
   value: string | undefined;
   onChange: (option: string) => void;
   accessibilityLabel: string;
+  onOverflow?: () => void;
 }) {
   const { palette, scheme } = useAppTheme();
   const reducedMotion = useReducedMotion();
@@ -630,6 +530,17 @@ function SegmentedControl({
           >
             <AppText
               numberOfLines={2}
+              onTextLayout={
+                onOverflow
+                  ? (event) => {
+                      const lines = event.nativeEvent.lines;
+                      if (lines.length === 0 || lines.every((line) => line.text.length === 0 || line.width === 0)) return;
+                      // A wrap still contains the full label. A shorter result was clipped at 13px.
+                      const rendered = lines.map((line) => line.text).join('').replace(/\s/g, '');
+                      if (rendered !== option.replace(/\s/g, '')) onOverflow();
+                    }
+                  : undefined
+              }
               style={{
                 color: active ? palette.brassText : palette.text,
                 fontSize: 13,
@@ -648,14 +559,8 @@ function SegmentedControl({
 }
 
 const styles = StyleSheet.create({
-  container: { gap: spacing.lg },
-  section: { gap: spacing.md },
+  container: { gap: spacing.md },
   group: { gap: spacing.sm },
-  horizontalChips: {
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingRight: FADE_WIDTH,
-  },
   chip: {
     minHeight: 36,
     paddingHorizontal: 14,
@@ -699,13 +604,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: spacing.xs,
     zIndex: 1,
-  },
-  fade: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    bottom: 0,
-    width: FADE_WIDTH,
   },
   sliderWrap: { gap: spacing.sm },
   badgeSlot: { height: 28, justifyContent: 'center' },

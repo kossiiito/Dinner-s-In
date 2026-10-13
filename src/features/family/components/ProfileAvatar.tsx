@@ -3,6 +3,7 @@ import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { getProfileAvatar, PROFILE_AVATARS, type ProfileAvatarId } from '@/features/family/avatarOptions';
+import { bg } from '@/shared/i18n/strings';
 import { spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
@@ -71,11 +72,10 @@ export function AvatarPicker({
   value?: string;
   onChange: (avatarId: ProfileAvatarId) => void;
 }) {
-  const { palette } = useAppTheme();
   return (
     <View>
       <AppText variant="label" style={{ marginBottom: spacing.sm }}>
-        Avatar
+        {bg.family.avatar}
       </AppText>
       <View style={styles.picker}>
         {PROFILE_AVATARS.map(({ id: avatarId }) => (
@@ -85,13 +85,10 @@ export function AvatarPicker({
             selected={value === avatarId}
             onPress={() => onChange(avatarId)}
             size="large"
-            accessibilityLabel={`Choose avatar ${getProfileAvatar(avatarId).label}`}
+            accessibilityLabel={`${bg.family.chooseAvatar} ${getProfileAvatar(avatarId).label}`}
           />
         ))}
       </View>
-      <AppText variant="caption" style={{ color: palette.textMuted }}>
-        The selected avatar is saved locally for this profile.
-      </AppText>
     </View>
   );
 }

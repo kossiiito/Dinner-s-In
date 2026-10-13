@@ -10,8 +10,13 @@ import { useFamilySelectionStore } from '@/features/family/state/familySelection
 import { useProfileAvatarStore } from '@/features/family/state/profileAvatarStore';
 import { useHouseholdProfiles } from '@/features/family/state/useHouseholdProfiles';
 import type { MemberProfileInput, MemberProfileKind } from '@/features/family/types';
-import { AvatarPicker, ProfileAvatar } from '@/features/family/components/ProfileAvatar';
-import type { ProfileAvatarId } from '@/features/family/avatarOptions';
+import { HouseholdProfileForm } from '@/features/family/components/HouseholdProfileForm';
+import { ProfileAvatar } from '@/features/family/components/ProfileAvatar';
+import {
+  emptyHouseholdProfileForm,
+  householdFormFromProfile,
+  type HouseholdProfileFormState,
+} from '@/features/family/profileTags';
 import { getBillingService } from '@/services/billing';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { PLAN_LIMITS } from '@/shared/constants/planLimits';
@@ -22,32 +27,13 @@ import { isQuotaExceededError } from '@/shared/utils/quotaErrors';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { AppText } from '@/shared/ui/AppText';
 import { Card } from '@/shared/ui/Card';
-import { Chip } from '@/shared/ui/Chip';
 import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
 import { useFloatingTabBarInset } from '@/shared/ui/useFloatingTabBarInset';
 
 type Props = NativeStackScreenProps<FamilyStackParamList, 'FamilyHub'>;
-type FormState = {
-  displayName: string;
-  kind: MemberProfileKind;
-  ageYears: string;
-  allergies: string;
-  dislikes: string;
-  likes: string;
-  notes: string;
-  avatarId?: ProfileAvatarId;
-};
 
-const emptyForm: FormState = { displayName: '', kind: 'child', ageYears: '', allergies: '', dislikes: '', likes: '', notes: '', avatarId: 'sun' };
-const kindOptions: { value: MemberProfileKind; label: string }[] = [
-  { value: 'child', label: bg.family.kindChild },
-  { value: 'baby', label: bg.family.kindBaby },
-  { value: 'adult_guest', label: bg.family.kindAdultGuest },
-];
-
-const tags = (value: string) => Array.from(new Set(value.split(',').map((item) => item.trim()).filter(Boolean)));
 const errorMessage = (cause: unknown, fallback: string = bg.common.error) => cause instanceof Error ? cause.message : fallback;
 const kindLabel = (kind: MemberProfileKind) => kind === 'adult_guest' ? bg.family.kindAdultGuest : kind === 'baby' ? bg.family.kindBaby : bg.family.kindChild;
 
@@ -67,7 +53,7 @@ export function FamilyScreen({ navigation }: Props) {
   const [checkingPlan, setCheckingPlan] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState<FormState>(emptyForm);
+  const [form, setForm] = useState<HouseholdProfileFormState>(emptyHouseholdProfileForm);
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -76,18 +62,17 @@ export function FamilyScreen({ navigation }: Props) {
   }, []);
 
   const openPaywall = () => navigation.getParent()?.getParent()?.navigate('Paywall' as never);
-  const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((current) => ({ ...current, [key]: value }));
-  const closeForm = () => { setShowForm(false); setEditingId(null); setForm(emptyForm); };
+  const closeForm = () => { setShowForm(false); setEditingId(null); setForm(emptyHouseholdProfileForm); };
   const startCreate = () => {
     if (checkingPlan) return;
     if (!isPremium && profilesQuery.profiles.length >= PLAN_LIMITS.free.familyProfiles) { openPaywall(); return; }
-    setEditingId(null); setForm(emptyForm); setShowForm(true);
+    setEditingId(null); setForm(emptyHouseholdProfileForm); setShowForm(true);
   };
-  const submitProfile = () => {
+  const submitProfile = (ageYears: number | null) => {
     if (!form.displayName.trim()) { showAppDialog({ title: bg.family.nameRequired }); return; }
     const input: MemberProfileInput = {
-      displayName: form.displayName.trim(), kind: form.kind, ageYears: form.ageYears.trim() ? Number(form.ageYears.replace(',', '.')) : null,
-      allergies: tags(form.allergies), dislikes: tags(form.dislikes), likes: tags(form.likes), notes: form.notes.trim() || null,
+      displayName: form.displayName.trim(), kind: form.kind, ageYears,
+      allergies: form.allergies, dislikes: form.dislikes, likes: form.likes, notes: form.notes.trim() || null,
     };
     const save = () => {
       void (editingId ? profilesQuery.updateProfile(editingId, input) : profilesQuery.createProfile(input))
@@ -129,7 +114,7 @@ export function FamilyScreen({ navigation }: Props) {
     const edit = () => {
       if (!isPremium) { openPaywall(); return; }
       setEditingId(profile.id);
-      setForm({ displayName: profile.displayName, kind: profile.kind === 'self' ? 'child' : profile.kind, ageYears: profile.ageYears == null ? '' : String(profile.ageYears), allergies: profile.allergies.join(', '), dislikes: profile.dislikes.join(', '), likes: profile.likes.join(', '), notes: profile.notes ?? '', avatarId: avatarSelections[profile.id] ?? 'sun' });
+      setForm(householdFormFromProfile(profile, avatarSelections[profile.id] ?? 'sun'));
       setShowForm(true);
     };
     showAppDialog({
@@ -199,19 +184,15 @@ export function FamilyScreen({ navigation }: Props) {
           ) : null}
         </View>
         <Card>
-          {showForm ? <View style={styles.form}>
-            <Input label={bg.family.name} placeholder={bg.family.namePlaceholder} value={form.displayName} onChangeText={(value) => setField('displayName', value)} />
-            <AvatarPicker value={form.avatarId} onChange={(avatarId) => setField('avatarId', avatarId)} />
-            <AppText variant="label">{bg.family.kind}</AppText>
-            <View style={styles.chips}>{kindOptions.map((option) => <Chip key={option.value} label={option.label} selected={form.kind === option.value} onPress={() => setField('kind', option.value)} />)}</View>
-            <Input label={bg.family.ageYears} placeholder={bg.family.agePlaceholder} value={form.ageYears} onChangeText={(value) => setField('ageYears', value)} keyboardType="decimal-pad" />
-            <Input label={bg.family.allergies} placeholder={bg.family.allergiesPlaceholder} value={form.allergies} onChangeText={(value) => setField('allergies', value)} />
-            <Input label={bg.family.dislikes} placeholder={bg.family.dislikesPlaceholder} value={form.dislikes} onChangeText={(value) => setField('dislikes', value)} />
-            <Input label={bg.family.likes} placeholder={bg.family.likesPlaceholder} value={form.likes} onChangeText={(value) => setField('likes', value)} />
-            <Input label={bg.family.notes} placeholder={bg.family.notesPlaceholder} value={form.notes} onChangeText={(value) => setField('notes', value)} multiline />
-            <PrimaryButton title={profilesQuery.isSaving ? bg.family.saving : bg.family.save} loading={profilesQuery.isSaving} onPress={submitProfile} />
-            <PrimaryButton title={bg.family.cancel} variant="secondary" onPress={closeForm} />
-          </View> : null}
+          {showForm ? (
+            <HouseholdProfileForm
+              value={form}
+              saving={profilesQuery.isSaving}
+              onChange={setForm}
+              onSubmit={submitProfile}
+              onCancel={closeForm}
+            />
+          ) : null}
           {profilesQuery.isLoading ? <AppText variant="muted">{bg.common.loading}</AppText> : null}
           {!showForm && !profilesQuery.isLoading && profilesQuery.profiles.length === 0 ? (
             <AppText variant="muted">{bg.family.noProfiles}</AppText>
@@ -336,8 +317,6 @@ const styles = StyleSheet.create({
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.xs },
   sectionTitle: { flex: 1 },
   addButton: { width: 44, height: 44, borderRadius: radius.lg, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  form: { gap: spacing.md },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   profile: { paddingVertical: spacing.md },
   profileHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   profileIdentity: { flex: 1, gap: spacing.xs },

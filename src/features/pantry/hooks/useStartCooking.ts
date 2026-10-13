@@ -4,6 +4,8 @@ import { useNutritionLogs } from '@/features/nutrition/hooks/useNutritionLogs';
 import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
 import { usePantryStore } from '@/features/pantry/state/pantryStore';
 import { planRecipeDeductions } from '@/features/pantry/utils/deductRecipeIngredients';
+import { isRecipeSafeForRestrictions } from '@/features/safety/allergenValidator';
+import { useActiveAllergenRestrictions } from '@/features/safety/useActiveAllergenRestrictions';
 import type { MealRecipe, RecipeIngredient } from '@/features/suggestions/hooks/useSuggestionsQuery';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { bg } from '@/shared/i18n/strings';
@@ -14,12 +16,13 @@ const ESTIMATED_GRAMS_PER_SERVING = 350;
 
 export type CookRecipeContext = Pick<
   MealRecipe,
-  'id' | 'title' | 'servings' | 'nutrition_per_100g'
+  'id' | 'title' | 'servings' | 'nutrition_per_100g' | 'steps'
 >;
 
 export function useStartCooking() {
   const { updateItemAndSync, removeItemAndSync } = usePantrySyncController();
   const { addFromFavorite, userId: nutritionUserId } = useNutritionLogs();
+  const { restrictions, ready } = useActiveAllergenRestrictions();
   const [isDeducting, setIsDeducting] = useState(false);
 
   const logMealNutrition = useCallback(
@@ -90,6 +93,22 @@ export function useStartCooking() {
 
   const startCooking = useCallback(
     (ingredients: RecipeIngredient[], recipe?: CookRecipeContext) => {
+      const steps = recipe?.steps ?? [];
+      const title = recipe?.title ?? '';
+      if (ingredients.length === 0 && !title.trim() && steps.length === 0) return;
+
+      const recipeIsSafe = isRecipeSafeForRestrictions(
+        { title, ingredients, steps },
+        restrictions,
+      );
+      if (!ready || !recipeIsSafe) {
+        showAppDialog({
+          title: bg.suggestions.allergenWarningTitle,
+          message: ready ? bg.suggestions.allergenWarningBody : bg.suggestions.restrictionsNotReady,
+        });
+        return;
+      }
+
       if (ingredients.length === 0) return;
 
       showAppDialog({
@@ -108,7 +127,7 @@ export function useStartCooking() {
         ],
       });
     },
-    [applyDeductions],
+    [applyDeductions, ready, restrictions],
   );
 
   return { startCooking, isDeducting };

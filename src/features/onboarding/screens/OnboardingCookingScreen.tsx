@@ -4,28 +4,19 @@ import { StyleSheet, View } from 'react-native';
 
 import type { RootStackParamList } from '@/app/navigation/types';
 import { OnboardingFrame } from '@/features/onboarding/components/OnboardingFrame';
-import {
-  cookingTimeMins,
-  ONBOARDING_CUISINES,
-  ONBOARDING_MEAL_TYPES,
-  ONBOARDING_NUTRITION,
-} from '@/features/onboarding/onboardingOptions';
-import { CookingTimeSlider } from '@/features/preferences/components/MealPreferencesSelector';
-import { toggleMealPreference } from '@/features/preferences/mealPreferences';
+import { ONBOARDING_COOKING_GROUP_IDS } from '@/features/onboarding/onboardingOptions';
+import { PreferenceChip } from '@/features/preferences/components/MealPreferencesSelector';
+import { MEAL_PREFERENCE_GROUPS, toggleMealPreference } from '@/features/preferences/mealPreferences';
 import { bg } from '@/shared/i18n/strings';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
 import { spacing } from '@/shared/theme/spacing';
-import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
-import { Chip } from '@/shared/ui/Chip';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OnboardingCooking'>;
 
 export function OnboardingCookingScreen({ navigation }: Props) {
-  const { palette } = useAppTheme();
   const mealPreferences = useOnboardingStore((s) => s.mealPreferences);
   const setMealPreferences = useOnboardingStore((s) => s.setMealPreferences);
-  const cookingTime = mealPreferences.cooking_time?.[0];
 
   return (
     <OnboardingFrame
@@ -37,68 +28,42 @@ export function OnboardingCookingScreen({ navigation }: Props) {
       <AppText variant="title">{bg.onboarding.cookingTitle}</AppText>
       <AppText variant="muted">{bg.onboarding.cookingSub}</AppText>
 
-      <AppText variant="label">{bg.onboarding.cuisine}</AppText>
-      <View style={styles.chips}>
-        {ONBOARDING_CUISINES.map((cuisine) => (
-          <Chip
-            key={cuisine}
-            label={cuisine}
-            selected={(mealPreferences.cuisine ?? []).includes(cuisine)}
-            onPress={() => setMealPreferences(toggleMealPreference(mealPreferences, 'cuisine', cuisine))}
-          />
-        ))}
-      </View>
-
-      <AppText variant="label">{bg.onboarding.mealType}</AppText>
-      <View style={styles.chips}>
-        {ONBOARDING_MEAL_TYPES.map((meal) => (
-          <Chip
-            key={meal.label}
-            label={meal.label}
-            icon={meal.icon}
-            selected={(mealPreferences.meal_type ?? []).includes(meal.label)}
-            onPress={() => setMealPreferences(toggleMealPreference(mealPreferences, 'meal_type', meal.label))}
-          />
-        ))}
-      </View>
-
-      <AppText variant="label">{bg.onboarding.nutritionFocus}</AppText>
-      <View style={styles.chips}>
-        {ONBOARDING_NUTRITION.map((focus) => (
-          <Chip
-            key={focus.label}
-            label={focus.label}
-            icon={focus.icon}
-            selected={(mealPreferences.nutrition_focus ?? []).includes(focus.label)}
-            onPress={() =>
-              setMealPreferences(toggleMealPreference(mealPreferences, 'nutrition_focus', focus.label))
-            }
-          />
-        ))}
-      </View>
-
-      <View style={styles.time}>
-        <AppText variant="label">
-          {bg.onboarding.maxCookingTime}: {cookingTimeMins(cookingTime)}
-        </AppText>
-        <CookingTimeSlider
-          value={cookingTime}
-          surfaceColor={palette.background}
-          onChange={(option) => setMealPreferences({ ...mealPreferences, cooking_time: [option] })}
-        />
-      </View>
+      {ONBOARDING_COOKING_GROUP_IDS.map((groupId) => {
+        const group = MEAL_PREFERENCE_GROUPS.find((item) => item.id === groupId);
+        if (!group) return null;
+        const single = group.mode === 'single';
+        return (
+          <View key={group.id} style={styles.group}>
+            <AppText variant="label">{group.label}</AppText>
+            <View
+              accessibilityLabel={group.label}
+              accessibilityRole={single ? 'radiogroup' : undefined}
+              style={styles.chips}
+            >
+              {group.options.map((option) => (
+                <PreferenceChip
+                  key={option}
+                  label={option}
+                  selected={(mealPreferences[group.id] ?? []).includes(option)}
+                  accessibilityRole={single ? 'radio' : 'button'}
+                  onPress={() =>
+                    setMealPreferences(toggleMealPreference(mealPreferences, group.id, option))
+                  }
+                />
+              ))}
+            </View>
+          </View>
+        );
+      })}
     </OnboardingFrame>
   );
 }
 
 const styles = StyleSheet.create({
+  group: { gap: spacing.sm },
   chips: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.sm,
-  },
-  time: {
-    gap: spacing.lg,
-    marginTop: spacing.sm,
   },
 });

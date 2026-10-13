@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Image, Pressable, StyleSheet, View } from 'react-native';
 
 import type { MoreStackParamList } from '@/app/navigation/types';
 import { useFavorites } from '@/features/favorites/hooks/useFavorites';
@@ -47,10 +47,20 @@ export function FavoritesScreen(_props: Props) {
         {!isLoading && favorites.length === 0 ? (
           <Card style={styles.empty}>
             <View style={[styles.emptyIcon, { backgroundColor: palette.primaryMuted }]}>
-              <AppText style={{ fontSize: 40 }}>❤️</AppText>
+              <Image
+                source={require('../../../../assets/pantry-icons/red_heart.png')}
+                style={styles.emptyGlyph}
+                resizeMode="contain"
+                accessible={false}
+                importantForAccessibility="no"
+                accessibilityElementsHidden
+              />
             </View>
             <AppText variant="subtitle" style={{ textAlign: 'center' }}>
               {bg.favorites.empty}
+            </AppText>
+            <AppText variant="muted" style={{ textAlign: 'center' }}>
+              {bg.favorites.emptySub}
             </AppText>
           </Card>
         ) : null}
@@ -147,6 +157,7 @@ export function FavoritesScreen(_props: Props) {
                   title: recipe.title,
                   servings: recipe.servings,
                   nutrition_per_100g: recipe.nutrition_per_100g,
+                  steps: recipe.steps,
                 });
               }}
               style={{ marginTop: spacing.md }}
@@ -168,6 +179,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  emptyGlyph: { width: 48, height: 48 },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   title: { flex: 1 },
   expandControl: {

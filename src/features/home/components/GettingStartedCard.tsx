@@ -24,11 +24,13 @@ type Props = {
 type CheckpointProps = {
   label: string;
   complete: boolean;
+  emphasized?: boolean;
   onPress?: () => void;
 };
 
-function Checkpoint({ label, complete, onPress }: CheckpointProps) {
+function Checkpoint({ label, complete, emphasized = false, onPress }: CheckpointProps) {
   const { palette } = useAppTheme();
+  const accent = emphasized ? palette.primary : undefined;
 
   return (
     <Pressable
@@ -43,11 +45,14 @@ function Checkpoint({ label, complete, onPress }: CheckpointProps) {
         size={22}
         color={complete ? palette.success : palette.textMuted}
       />
-      <AppText variant={complete ? 'muted' : 'label'} style={styles.checkpointLabel}>
+      <AppText
+        variant={complete ? 'muted' : 'label'}
+        style={[styles.checkpointLabel, accent ? { color: accent } : null]}
+      >
         {label}
       </AppText>
       {!complete && onPress ? (
-        <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+        <Ionicons name="chevron-forward" size={18} color={accent ?? palette.textMuted} />
       ) : null}
     </Pressable>
   );
@@ -61,6 +66,13 @@ export function GettingStartedCard({
   onGenerateRecipe,
 }: Props) {
   const percent = getGettingStartedPercent(progress);
+  const nextStep = !progress.receiptScanned
+    ? 'receipt'
+    : !progress.pantryReady
+      ? 'pantry'
+      : !progress.recipeGenerated
+        ? 'recipe'
+        : null;
 
   return (
     <Card style={styles.card}>
@@ -78,17 +90,20 @@ export function GettingStartedCard({
         <Checkpoint
           label={bg.home.checkpointReceipt}
           complete={progress.receiptScanned}
+          emphasized={nextStep === 'receipt'}
           onPress={onScanReceipt}
         />
         <Checkpoint
           label={bg.home.checkpointPantry
             .replace('{count}', String(Math.min(pantryCount, 5)))}
           complete={progress.pantryReady}
+          emphasized={nextStep === 'pantry'}
           onPress={onOpenPantry}
         />
         <Checkpoint
           label={bg.home.checkpointRecipe}
           complete={progress.recipeGenerated}
+          emphasized={nextStep === 'recipe'}
           onPress={onGenerateRecipe}
         />
       </View>

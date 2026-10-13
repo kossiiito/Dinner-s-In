@@ -6,13 +6,7 @@ import { StyleSheet, View } from 'react-native';
 import type { RootStackParamList } from '@/app/navigation/types';
 import { OnboardingFrame } from '@/features/onboarding/components/OnboardingFrame';
 import { OnboardingHero } from '@/features/onboarding/components/OnboardingHero';
-import {
-  cookingTimeMins,
-  labelsForIds,
-  labelsForValues,
-  ONBOARDING_DIETS,
-  ONBOARDING_GOALS,
-} from '@/features/onboarding/onboardingOptions';
+import { completionRows, completionTitle } from '@/features/onboarding/completionSummary';
 import { bg } from '@/shared/i18n/strings';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
 import { spacing } from '@/shared/theme/spacing';
@@ -30,19 +24,13 @@ export function OnboardingDoneScreen({ navigation }: Props) {
   const dietTags = useOnboardingStore((s) => s.dietTags);
   const allergens = useOnboardingStore((s) => s.allergens);
   const mealPreferences = useOnboardingStore((s) => s.mealPreferences);
-  const empty = bg.onboarding.noneSelected;
-  const name = displayName.trim();
-  const cuisines = mealPreferences.cuisine ?? [];
-  const cookingTime = mealPreferences.cooking_time?.[0];
-
-  const rows = [
-    name ? `${bg.onboarding.customizedFor} ${name}` : null,
-    `${bg.settings.goals}: ${labelsForIds(goals, ONBOARDING_GOALS, empty)}`,
-    `${bg.settings.diet}: ${labelsForIds(dietTags, ONBOARDING_DIETS, empty)}`,
-    `${bg.settings.allergens}: ${labelsForValues(allergens, empty)}`,
-    `${bg.onboarding.cuisine}: ${labelsForValues(cuisines, empty)}`,
-    cookingTime ? `${bg.onboarding.maxCookingTime}: ${cookingTimeMins(cookingTime)}` : null,
-  ].filter((row): row is string => Boolean(row));
+  const title = completionTitle(displayName);
+  const rows = completionRows({
+    goals,
+    dietTags,
+    allergens,
+    cuisines: mealPreferences.cuisine ?? [],
+  });
 
   return (
     <OnboardingFrame
@@ -50,19 +38,24 @@ export function OnboardingDoneScreen({ navigation }: Props) {
       onBack={() => navigation.goBack()}
       ctaTitle={bg.onboarding.enter}
       onContinue={() => setCompleted(true)}
+      footerNote={bg.onboarding.doneSub}
+      centerContent
     >
       <OnboardingHero size={160} />
       <AppText variant="title" style={styles.center}>
-        {bg.onboarding.doneTitle}
+        {title}
       </AppText>
       <Card>
         <View style={styles.list}>
           {rows.map((row) => (
-            <View key={row} style={styles.row}>
-              <Ionicons name="checkmark-circle" size={18} color={palette.primary} />
-              <AppText variant="body" style={styles.rowText}>
-                {row}
-              </AppText>
+            <View key={row.key} style={styles.row}>
+              {row.checked ? (
+                <Ionicons name="checkmark-circle" size={18} color={palette.primary} />
+              ) : null}
+              <View style={styles.rowText}>
+                <AppText variant="caption">{row.label}</AppText>
+                <AppText variant="body">{row.value}</AppText>
+              </View>
             </View>
           ))}
         </View>
@@ -79,5 +72,5 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: spacing.sm,
   },
-  rowText: { flex: 1 },
+  rowText: { flex: 1, gap: spacing.xs },
 });

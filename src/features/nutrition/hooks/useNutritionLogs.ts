@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import type { NutritionLogEntry } from '@/features/nutrition/types';
+import { scaleFavoriteNutrition } from '@/features/nutrition/utils/scaleFavoriteNutrition';
 import { formatSupabaseNetworkError, getSupabase } from '@/shared/api/supabase';
 
 /** Local (device) calendar date, so "today" matches what the user sees on screen, not UTC. */
@@ -92,16 +93,16 @@ export function useNutritionLogs() {
 
   const addFavoriteMutation = useMutation({
     mutationFn: async (input: AddFavoriteLogInput) => {
-      const ratio = input.grams / 100;
+      const scaled = scaleFavoriteNutrition(input.grams, input.nutritionPer100g);
       await insertLog({
         source: 'favorite',
         recipe_id: input.recipeId ?? null,
         label: input.label,
         grams: input.grams,
-        calories: Math.round(input.nutritionPer100g.calories * ratio),
-        protein_g: Math.round(input.nutritionPer100g.protein_g * ratio * 10) / 10,
-        carbs_g: Math.round(input.nutritionPer100g.carbs_g * ratio * 10) / 10,
-        fat_g: Math.round(input.nutritionPer100g.fat_g * ratio * 10) / 10,
+        calories: scaled.calories,
+        protein_g: scaled.protein_g,
+        carbs_g: scaled.carbs_g,
+        fat_g: scaled.fat_g,
       });
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey }),

@@ -4,19 +4,21 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { MoreStackParamList } from '@/app/navigation/types';
-import { useFavorites } from '@/features/favorites/hooks/useFavorites';
+import { useFavorites, type FavoriteRecipe } from '@/features/favorites/hooks/useFavorites';
+import { LogSavedMealSheet } from '@/features/nutrition/components/LogSavedMealSheet';
 import { useNutritionLogs } from '@/features/nutrition/hooks/useNutritionLogs';
 import { useNutritionProfileSync } from '@/features/nutrition/hooks/useNutritionProfileSync';
 import type { ActivityLevel, NutritionGoal, NutritionProfileInput, Sex } from '@/features/nutrition/types';
+import { PreferenceChip, SegmentedControl } from '@/features/preferences/components/MealPreferencesSelector';
 import { NUTRITION_DISCLAIMER } from '@/shared/constants/legal';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { bg } from '@/shared/i18n/strings';
 import { radius, spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { sanitizeDecimal, sanitizeDigits } from '@/shared/utils/numericInput';
+import { getDialogSnapshot, showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { AppText } from '@/shared/ui/AppText';
 import { Card } from '@/shared/ui/Card';
-import { Chip } from '@/shared/ui/Chip';
 import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
@@ -28,6 +30,7 @@ type Props = NativeStackScreenProps<MoreStackParamList, 'Nutrition'>;
 const SEX_OPTIONS: { value: Sex; label: string }[] = [
   { value: 'male', label: bg.nutrition.sexMale },
   { value: 'female', label: bg.nutrition.sexFemale },
+  { value: 'unspecified', label: bg.nutrition.sexUnspecified },
 ];
 
 const GOAL_OPTIONS: { value: NutritionGoal; label: string }[] = [
@@ -44,6 +47,63 @@ const ACTIVITY_OPTIONS: { value: ActivityLevel; label: string }[] = [
   { value: 'very_active', label: bg.nutrition.activityVeryActive },
 ];
 
+function SingleChoiceChips<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <View style={styles.choiceField}>
+      <AppText variant="label">{label}</AppText>
+      <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.badges}>
+        {options.map((option) => (
+          <PreferenceChip
+            key={option.value}
+            roomy
+            label={option.label}
+            selected={option.value === value}
+            accessibilityRole="radio"
+            onPress={() => {
+              if (option.value !== value) onChange(option.value);
+            }}
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function SexChoice({ value, onChange }: { value: Sex; onChange: (value: Sex) => void }) {
+  const [usesChips, setUsesChips] = useState(false);
+  const selected = SEX_OPTIONS.find((option) => option.value === value);
+
+  if (usesChips) {
+    return <SingleChoiceChips label={bg.nutrition.sex} options={SEX_OPTIONS} value={value} onChange={onChange} />;
+  }
+
+  return (
+    <View style={styles.choiceField}>
+      <AppText variant="label">{bg.nutrition.sex}</AppText>
+      <SegmentedControl
+        options={SEX_OPTIONS.map((option) => option.label)}
+        value={selected?.label}
+        accessibilityLabel={bg.nutrition.sex}
+        onChange={(label) => {
+          const next = SEX_OPTIONS.find((option) => option.label === label);
+          if (next) onChange(next.value);
+        }}
+        onOverflow={() => setUsesChips(true)}
+      />
+    </View>
+  );
+}
+
 function ProgressBar({ value, target, color }: { value: number; target: number; color: string }) {
   const { palette } = useAppTheme();
   const pct = target > 0 ? Math.min(100, Math.round((value / target) * 100)) : 0;
@@ -57,7 +117,7 @@ function ProgressBar({ value, target, color }: { value: number; target: number; 
 export function NutritionScreen(_props: Props) {
   const { palette } = useAppTheme();
   const { profile, targets, userId, isLoading, saveProfile, isSaving, saveSuccess } = useNutritionProfileSync();
-  const { favorites } = useFavorites();
+  const { favorites, isLoading: favoritesLoading, removeFavorite, isToggling } = useFavorites();
   const {
     logs,
     totals,
@@ -78,7 +138,7 @@ export function NutritionScreen(_props: Props) {
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>('moderate');
   const [profileError, setProfileError] = useState<string | null>(null);
 
-  const [gramsInputs, setGramsInputs] = useState<Record<string, string>>({});
+  const [selectedFavoriteId, setSelectedFavoriteId] = useState<string | null>(null);
 
   const [foodName, setFoodName] = useState('');
   const [calInput, setCalInput] = useState('');
@@ -115,17 +175,45 @@ export function NutritionScreen(_props: Props) {
       .catch(() => undefined);
   };
 
-  const handleLogFavorite = (favoriteId: string, recipeId: string, label: string, nutritionPer100g: {
-    calories: number;
-    protein_g: number;
-    carbs_g: number;
-    fat_g: number;
-  }) => {
-    const grams = Number(gramsInputs[favoriteId]);
-    if (!grams) return;
-    void addFromFavorite({ recipeId, label, grams, nutritionPer100g }).then(() => {
-      setGramsInputs((prev) => ({ ...prev, [favoriteId]: '' }));
-      void recordFreemiumAction('nutrition_log');
+  const handleLogFavorite = (recipe: FavoriteRecipe, grams: number) => {
+    if (!recipe.nutrition_per_100g || !grams) return;
+    void addFromFavorite({
+      recipeId: recipe.recipeId,
+      label: recipe.title,
+      grams,
+      nutritionPer100g: recipe.nutrition_per_100g,
+    })
+      .then(() => {
+        setSelectedFavoriteId(null);
+        void recordFreemiumAction('nutrition_log');
+      })
+      .catch(() => {
+        showAppDialog({ title: bg.common.error });
+      });
+  };
+
+  const confirmRemoveSavedMeal = (recipe: FavoriteRecipe) => {
+    if (getDialogSnapshot().current || isToggling) return;
+    showAppDialog({
+      title: bg.nutrition.removeSavedTitle,
+      message: bg.nutrition.removeSavedBody,
+      actions: [
+        { label: bg.common.cancel, tone: 'cancel' },
+        {
+          label: bg.nutrition.removeSavedConfirm,
+          tone: 'destructive',
+          icon: 'trash-outline',
+          onPress: () => {
+            void removeFavorite(recipe.recipeId)
+              .then(() => {
+                setSelectedFavoriteId((current) => (current === recipe.favoriteId ? null : current));
+              })
+              .catch(() => {
+                showAppDialog({ title: bg.common.error });
+              });
+          },
+        },
+      ],
     });
   };
 
@@ -157,7 +245,13 @@ export function NutritionScreen(_props: Props) {
     });
   };
 
-  const favoritesWithNutrition = favorites.filter((f) => f.nutrition_per_100g);
+  const favoritesWithNutrition = favorites.filter(
+    (favorite): favorite is FavoriteRecipe & {
+      nutrition_per_100g: NonNullable<FavoriteRecipe['nutrition_per_100g']>;
+    } => Boolean(favorite.nutrition_per_100g),
+  );
+  const selectedFavorite =
+    favoritesWithNutrition.find((favorite) => favorite.favoriteId === selectedFavoriteId) ?? null;
 
   return (
     <Screen scroll padded edges={['top', 'left', 'right']}>
@@ -207,47 +301,19 @@ export function NutritionScreen(_props: Props) {
                   maxLength={3}
                 />
 
-                <View>
-                  <AppText variant="label">{bg.nutrition.sex}</AppText>
-                  <View style={[styles.badges, { marginTop: spacing.sm }]}>
-                    {SEX_OPTIONS.map((opt) => (
-                      <Chip
-                        key={opt.value}
-                        label={opt.label}
-                        selected={sex === opt.value}
-                        onPress={() => setSex(opt.value)}
-                      />
-                    ))}
-                  </View>
-                </View>
-
-                <View>
-                  <AppText variant="label">{bg.nutrition.goal}</AppText>
-                  <View style={[styles.badges, { marginTop: spacing.sm }]}>
-                    {GOAL_OPTIONS.map((opt) => (
-                      <Chip
-                        key={opt.value}
-                        label={opt.label}
-                        selected={goal === opt.value}
-                        onPress={() => setGoal(opt.value)}
-                      />
-                    ))}
-                  </View>
-                </View>
-
-                <View>
-                  <AppText variant="label">{bg.nutrition.activity}</AppText>
-                  <View style={[styles.badges, { marginTop: spacing.sm }]}>
-                    {ACTIVITY_OPTIONS.map((opt) => (
-                      <Chip
-                        key={opt.value}
-                        label={opt.label}
-                        selected={activityLevel === opt.value}
-                        onPress={() => setActivityLevel(opt.value)}
-                      />
-                    ))}
-                  </View>
-                </View>
+                <SexChoice value={sex} onChange={setSex} />
+                <SingleChoiceChips
+                  label={bg.nutrition.goal}
+                  options={GOAL_OPTIONS}
+                  value={goal}
+                  onChange={setGoal}
+                />
+                <SingleChoiceChips
+                  label={bg.nutrition.activity}
+                  options={ACTIVITY_OPTIONS}
+                  value={activityLevel}
+                  onChange={setActivityLevel}
+                />
 
                 {profileError ? <AppText style={{ color: palette.danger }}>{profileError}</AppText> : null}
 
@@ -342,36 +408,45 @@ export function NutritionScreen(_props: Props) {
         <Card>
           <AppText variant="subtitle">{bg.nutrition.logFavoriteTitle}</AppText>
 
-          {favoritesWithNutrition.length === 0 ? (
+          {favoritesLoading && favoritesWithNutrition.length === 0 ? (
+            <Skeleton height={44} style={{ marginTop: spacing.sm }} />
+          ) : favoritesWithNutrition.length === 0 ? (
             <AppText variant="muted" style={{ marginTop: spacing.sm }}>
               {bg.nutrition.logFavoriteEmpty}
             </AppText>
           ) : (
-            <View style={{ marginTop: spacing.md, gap: spacing.md }}>
+            <View style={{ marginTop: spacing.md }}>
               {favoritesWithNutrition.map((fav) => (
-                <View key={fav.favoriteId} style={styles.favoriteRow}>
-                  <AppText style={{ flex: 1 }} numberOfLines={1}>
-                    {fav.title}
-                  </AppText>
-                  <Input
-                    value={gramsInputs[fav.favoriteId] ?? ''}
-                    onChangeText={(t) =>
-                      setGramsInputs((prev) => ({ ...prev, [fav.favoriteId]: sanitizeDigits(t) }))
-                    }
-                    placeholder={bg.nutrition.gramsPlaceholder}
-                    keyboardType="number-pad"
-                    style={styles.gramsInput}
-                  />
-                  <PrimaryButton
-                    title={bg.nutrition.logButton}
-                    variant="brass"
-                    compact
-                    loading={isAddingFromFavorite}
-                    disabled={!gramsInputs[fav.favoriteId]}
-                    onPress={() =>
-                      handleLogFavorite(fav.favoriteId, fav.recipeId, fav.title, fav.nutrition_per_100g!)
-                    }
-                  />
+                <View
+                  key={fav.favoriteId}
+                  style={[styles.savedRow, { borderColor: palette.border }]}
+                >
+                  <Pressable
+                    style={styles.savedMain}
+                    onPress={() => setSelectedFavoriteId(fav.favoriteId)}
+                    accessibilityRole="button"
+                    accessibilityLabel={fav.title}
+                  >
+                    <View style={styles.savedCopy}>
+                      <AppText numberOfLines={2}>{fav.title}</AppText>
+                      <AppText variant="caption">
+                        {bg.nutrition.per100gKcal.replace(
+                          '{kcal}',
+                          String(Math.round(fav.nutrition_per_100g.calories)),
+                        )}
+                      </AppText>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => confirmRemoveSavedMeal(fav)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={bg.nutrition.removeSaved}
+                    style={styles.iconButton}
+                  >
+                    <Ionicons name="trash-outline" size={20} color={palette.danger} />
+                  </Pressable>
                 </View>
               ))}
             </View>
@@ -459,12 +534,30 @@ export function NutritionScreen(_props: Props) {
           {NUTRITION_DISCLAIMER}
         </AppText>
       </View>
+
+      <LogSavedMealSheet
+        recipe={selectedFavorite}
+        logging={isAddingFromFavorite}
+        removing={isToggling}
+        onClose={() => setSelectedFavoriteId(null)}
+        onLog={(grams) => {
+          if (selectedFavorite) handleLogFavorite(selectedFavorite, grams);
+        }}
+        onRemove={() => {
+          if (!selectedFavorite) return;
+          const recipe = selectedFavorite;
+          // The meal sheet is a Modal and would cover the confirmation dialog.
+          setSelectedFavoriteId(null);
+          confirmRemoveSavedMeal(recipe);
+        }}
+      />
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   content: { marginTop: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl },
+  choiceField: { gap: spacing.xs },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   stat: {
@@ -485,8 +578,27 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: radius.pill,
   },
-  favoriteRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  gramsInput: { width: 96, minHeight: 44 },
+  savedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  savedMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 44,
+    paddingVertical: spacing.sm,
+  },
+  savedCopy: { flex: 1, gap: spacing.xs },
+  iconButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   macroRow: { flexDirection: 'row', gap: spacing.sm },
   macroInput: { flex: 1 },
   logRow: {

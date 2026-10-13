@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import * as Crypto from 'expo-crypto';
 
 import { INSUFFICIENT_PANTRY_MESSAGE } from '@/features/suggestions/utils/pantryViability';
+import { useOnboardingStore } from '@/shared/storage/onboardingStore';
 import {
   formatSupabaseNetworkError,
   getSupabase,
@@ -35,6 +36,8 @@ export const RECIPE_KEYWORDS = [
   'vegetarian',
   'low_fat',
   'gluten_free',
+  'keto',
+  'pescatarian',
 ] as const;
 export type RecipeKeyword = (typeof RECIPE_KEYWORDS)[number];
 
@@ -135,6 +138,24 @@ type GenerateInput = {
   excludedTitles?: string[];
 };
 
+const MEAL_PROXY_ERROR_CODES = new Set([
+  'QUOTA_EXCEEDED',
+  'TIMEOUT',
+  'GENERATION_FAILED',
+  'ALLERGEN_VIOLATION',
+  'PREFERENCES_UNAVAILABLE',
+]);
+
+function readMealProxyError(data: unknown): string | null {
+  if (!data || typeof data !== 'object') return null;
+  const record = data as { code?: unknown; error?: unknown };
+  if (typeof record.code === 'string' && MEAL_PROXY_ERROR_CODES.has(record.code.trim())) {
+    return record.code.trim();
+  }
+  if (typeof record.error === 'string' && record.error.trim()) return record.error.trim();
+  return null;
+}
+
 function extractEdgeFunctionError(error: unknown, data: unknown): Promise<string> {
   return readEdgeFunctionErrorMessage(error, data, 'Failed to generate suggestion');
 }
@@ -142,6 +163,9 @@ function extractEdgeFunctionError(error: unknown, data: unknown): Promise<string
 export function useGenerateSuggestion() {
   return useMutation({
     mutationFn: async (input: GenerateInput): Promise<MealGenerationResult> => {
+      if (useOnboardingStore.getState().preferencesLoadFailed) {
+        throw new Error('PREFERENCES_UNAVAILABLE');
+      }
       const configError = getSupabaseConfigError();
       if (configError) throw new Error(configError);
 
@@ -173,11 +197,12 @@ export function useGenerateSuggestion() {
         });
 
         if (error) {
-          throw new Error(await extractEdgeFunctionError(error, data));
+          throw new Error(readMealProxyError(data) ?? (await extractEdgeFunctionError(error, data)));
         }
 
-        if (data?.error) {
-          throw new Error(String(data.error));
+        const proxyError = readMealProxyError(data);
+        if (proxyError) {
+          throw new Error(proxyError);
         }
 
         return parseMealGenerationResult(data);

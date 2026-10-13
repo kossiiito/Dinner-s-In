@@ -2,10 +2,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
+import { canonicalGoals, isLegacyUntouchedSaveMoney } from '@/features/onboarding/goals';
+import { canonicalDietTags } from '@/features/preferences/dietTags';
 import {
   DEFAULT_MEAL_PREFERENCES,
+  normalizeStoredPreferences,
+  persistentMealPreferences,
+  servingsCountFromHousehold,
+  storedPreferencesDiffer,
   type MealPreferences,
 } from '@/features/preferences/mealPreferences';
+import { knownSpiceIds } from '@/shared/constants/spices';
 
 export type OnboardingPreferences = {
   displayName: string;
@@ -14,31 +21,56 @@ export type OnboardingPreferences = {
   allergens: string[];
   householdSize: number;
   mealPreferences: MealPreferences;
+  spiceRack: string[];
 };
 
 type OnboardingState = OnboardingPreferences & {
   completed: boolean;
   prefsSynced: boolean;
+  /** Local edits that must be pushed before a remote row may replace them. */
+  isDirty: boolean;
+  /** ISO time of the last local preference edit. Compared with preferences.updated_at. */
+  updatedAt: string | null;
+  /** Account that owns the persisted prefs. Null until this device binds them. */
+  ownerUserId: string | null;
+  /** True after persist rehydration finishes, including when storage fails. */
+  hasHydrated: boolean;
+  hydrationFailed: boolean;
+  /** True after this session has merged server prefs with the hydrated store. */
+  remoteReconciled: boolean;
+  /** Session-only. True when the preferences row could not be read. */
+  preferencesLoadFailed: boolean;
   setDisplayName: (displayName: string) => void;
   setGoals: (goals: string[]) => void;
   setDietTags: (tags: string[]) => void;
   setAllergens: (allergens: string[]) => void;
   setHouseholdSize: (size: number) => void;
   setMealPreferences: (preferences: MealPreferences) => void;
+  setSpiceRack: (spiceRack: string[]) => void;
   setCompleted: (v: boolean) => void;
   setPrefsSynced: (v: boolean) => void;
+  setHasHydrated: (hasHydrated: boolean, hydrationFailed?: boolean) => void;
   reset: () => void;
   getPreferencesPayload: () => OnboardingPreferences;
 };
 
 const defaultPrefs: OnboardingPreferences = {
   displayName: '',
-  goals: ['save_money'],
+  goals: [],
   dietTags: [],
   allergens: [],
   householdSize: 2,
   mealPreferences: DEFAULT_MEAL_PREFERENCES,
+  spiceRack: [],
 };
+
+function unsyncedPatch() {
+  return {
+    isDirty: true,
+    prefsSynced: false,
+    updatedAt: new Date().toISOString(),
+  };
+}
 
 export const useOnboardingStore = create<OnboardingState>()(
   persist(
@@ -46,23 +78,123 @@ export const useOnboardingStore = create<OnboardingState>()(
       ...defaultPrefs,
       completed: false,
       prefsSynced: false,
-      setDisplayName: (displayName) => set({ displayName }),
-      setGoals: (goals) => set({ goals }),
-      setDietTags: (dietTags) => set({ dietTags }),
-      setAllergens: (allergens) => set({ allergens }),
-      setHouseholdSize: (householdSize) => set({ householdSize }),
-      setMealPreferences: (mealPreferences) => set({ mealPreferences, prefsSynced: false }),
+      isDirty: false,
+      updatedAt: null,
+      ownerUserId: null,
+      hasHydrated: false,
+      hydrationFailed: false,
+      remoteReconciled: false,
+      preferencesLoadFailed: false,
+      setDisplayName: (displayName) => set({ displayName, ...unsyncedPatch() }),
+      setGoals: (goals) => set({ goals: canonicalGoals(goals), ...unsyncedPatch() }),
+      setDietTags: (dietTags) => set({ dietTags: canonicalDietTags(dietTags), ...unsyncedPatch() }),
+      setAllergens: (allergens) => set({ allergens, ...unsyncedPatch() }),
+      setHouseholdSize: (householdSize) => set({ householdSize, ...unsyncedPatch() }),
+      setMealPreferences: (mealPreferences) => {
+        const next = persistentMealPreferences(mealPreferences);
+        set({
+          mealPreferences: next,
+          householdSize: servingsCountFromHousehold(next.servings?.[0]),
+          ...unsyncedPatch(),
+        });
+      },
+      setSpiceRack: (spiceRack) => set({ spiceRack: knownSpiceIds(spiceRack), ...unsyncedPatch() }),
       setCompleted: (v) => set({ completed: v }),
-      setPrefsSynced: (v) => set({ prefsSynced: v }),
-      reset: () => set({ ...defaultPrefs, completed: false, prefsSynced: false }),
+      setPrefsSynced: (v) => set(v ? { prefsSynced: true, isDirty: false } : unsyncedPatch()),
+      setHasHydrated: (hasHydrated, hydrationFailed = false) => set({ hasHydrated, hydrationFailed }),
+      reset: () =>
+        set({
+          ...defaultPrefs,
+          completed: false,
+          prefsSynced: false,
+          isDirty: false,
+          updatedAt: null,
+          ownerUserId: null,
+          remoteReconciled: false,
+          preferencesLoadFailed: false,
+        }),
       getPreferencesPayload: () => {
-        const { displayName, goals, dietTags, allergens, householdSize, mealPreferences } = get();
-        return { displayName, goals, dietTags, allergens, householdSize, mealPreferences };
+        const { displayName, goals, dietTags, allergens, householdSize, mealPreferences, spiceRack } = get();
+        const normalized = normalizeStoredPreferences(dietTags, mealPreferences, householdSize);
+        return {
+          displayName,
+          goals: canonicalGoals(goals),
+          dietTags: normalized.dietTags,
+          allergens,
+          householdSize: normalized.householdSize,
+          mealPreferences: normalized.mealPreferences,
+          spiceRack,
+        };
       },
     }),
     {
       name: 'onboarding-state',
       storage: createJSONStorage(() => AsyncStorage),
+      partialize: (state) => ({
+        displayName: state.displayName,
+        goals: state.goals,
+        dietTags: state.dietTags,
+        allergens: state.allergens,
+        householdSize: state.householdSize,
+        mealPreferences: state.mealPreferences,
+        spiceRack: state.spiceRack,
+        completed: state.completed,
+        prefsSynced: state.prefsSynced,
+        isDirty: state.isDirty,
+        updatedAt: state.updatedAt,
+        ownerUserId: state.ownerUserId,
+      }),
+      onRehydrateStorage: () => (state, error) => {
+        if (error) {
+          console.warn('[onboarding-hydrate]', error);
+          useOnboardingStore.setState({ hasHydrated: true, hydrationFailed: true });
+          return;
+        }
+        if (!state) {
+          useOnboardingStore.setState({ hasHydrated: true, hydrationFailed: false });
+          return;
+        }
+        const normalized = normalizeStoredPreferences(state.dietTags, state.mealPreferences, state.householdSize);
+        const changed = storedPreferencesDiffer(state.dietTags, state.mealPreferences, state.householdSize);
+        const storedGoals = Array.isArray(state.goals) ? state.goals : [];
+        const goals = isLegacyUntouchedSaveMoney({
+          goals: storedGoals,
+          updatedAt: state.updatedAt,
+          isDirty: state.isDirty,
+        })
+          ? []
+          : canonicalGoals(storedGoals);
+        const goalsChanged =
+          goals.length !== storedGoals.length || goals.some((id, index) => id !== storedGoals[index]);
+        useOnboardingStore.setState({
+          hasHydrated: true,
+          hydrationFailed: false,
+          ...(goalsChanged ? { goals } : {}),
+          ...(changed
+            ? {
+                dietTags: normalized.dietTags,
+                mealPreferences: normalized.mealPreferences,
+                householdSize: normalized.householdSize,
+                isDirty: true,
+                prefsSynced: false,
+              }
+            : {}),
+        });
+      },
     },
   ),
 );
+
+/** Runs after persist rehydration, including when storage throws. */
+export function afterOnboardingHydration(run: () => void): void {
+  if (useOnboardingStore.getState().hasHydrated) {
+    run();
+    return;
+  }
+  const unsubscribe = useOnboardingStore.subscribe((state, previous) => {
+    if (!previous.hasHydrated && state.hasHydrated) {
+      unsubscribe();
+      run();
+    }
+  });
+}

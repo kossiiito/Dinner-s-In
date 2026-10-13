@@ -11,10 +11,11 @@ import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
 
 type Props = {
-  onSeeSuggestions: () => void;
+  ctaLabel: string;
+  onPress: () => void;
 };
 
-export function HeroCard({ onSeeSuggestions }: Props) {
+export function HeroCard({ ctaLabel, onPress }: Props) {
   const { palette, scheme } = useAppTheme();
 
   return (
@@ -30,9 +31,9 @@ export function HeroCard({ onSeeSuggestions }: Props) {
       </View>
 
       <Pressable
-        onPress={onSeeSuggestions}
+        onPress={onPress}
         accessibilityRole="button"
-        accessibilityLabel={bg.home.ctaSuggestions}
+        accessibilityLabel={ctaLabel}
         style={({ pressed }) => [
           styles.cta,
           {
@@ -43,7 +44,7 @@ export function HeroCard({ onSeeSuggestions }: Props) {
         ]}
       >
         <Ionicons name="sparkles" size={16} color={palette.primary} />
-        <AppText style={[styles.ctaText, { color: palette.primary }]}>{bg.home.ctaSuggestions}</AppText>
+        <AppText style={[styles.ctaText, { color: palette.primary }]}>{ctaLabel}</AppText>
       </Pressable>
     </LinearGradient>
   );

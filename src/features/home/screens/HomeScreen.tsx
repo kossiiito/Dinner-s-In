@@ -42,6 +42,7 @@ export function HomeScreen({ navigation }: Props) {
   const { addItemAndSync, updateItemAndSync } = usePantrySyncController();
   const [quickAddItem, setQuickAddItem] = useState<QuickAddItem | null>(null);
   const [quickAddExistingId, setQuickAddExistingId] = useState<string | null>(null);
+  const [manualAddOpen, setManualAddOpen] = useState(false);
 
   useEffect(() => {
     if (gettingStartedProgress?.active && !gettingStartedProgress.pantryReady && items.length >= 5) {
@@ -52,6 +53,7 @@ export function HomeScreen({ navigation }: Props) {
   const showGettingStarted =
     gettingStartedProgress?.active &&
     getGettingStartedPercent(gettingStartedProgress) < 100;
+  const pantryEmpty = items.length === 0;
 
   const selectedIds = useMemo(() => {
     const ids = new Set<string>();
@@ -78,32 +80,45 @@ export function HomeScreen({ navigation }: Props) {
       );
       const item = QUICK_ADD_ITEMS.find((entry) => entry.id === id);
       if (!item) return;
+      setManualAddOpen(false);
       setQuickAddItem(item);
       setQuickAddExistingId(existing?.id ?? null);
     },
     [items, navigation],
   );
 
-  const handleQuickAddSubmit = useCallback(
+  const closeAddModal = useCallback(() => {
+    setQuickAddItem(null);
+    setQuickAddExistingId(null);
+    setManualAddOpen(false);
+  }, []);
+
+  const handleAddSubmit = useCallback(
     (result: AddPantryItemResult) => {
       const purchasedAt = getLocalDateString(new Date());
       const entry = {
-        ...result,
+        name: result.name,
         purchasedAt,
         source: 'app' as const,
+        ...(result.unit ? { unit: result.unit } : {}),
+        ...(result.quantity != null ? { quantity: result.quantity } : {}),
       };
-      const existingId = quickAddExistingId;
-      setQuickAddItem(null);
-      setQuickAddExistingId(null);
+      const fromQuickAdd = quickAddItem != null;
+      const existingId = fromQuickAdd
+        ? quickAddExistingId
+        : (items.find((item) => item.name.toLowerCase() === result.name.toLowerCase())?.id ?? null);
+      closeAddModal();
 
       if (existingId) {
         void updateItemAndSync(existingId, entry).catch(() => undefined);
       } else {
         void addItemAndSync(entry).catch(() => undefined);
       }
-      trackEvent('home_quick_add', { name: result.name, purchasedAt });
+      if (fromQuickAdd) {
+        trackEvent('home_quick_add', { name: result.name, purchasedAt });
+      }
     },
-    [addItemAndSync, quickAddExistingId, updateItemAndSync],
+    [addItemAndSync, closeAddModal, items, quickAddExistingId, quickAddItem, updateItemAndSync],
   );
 
   return (
@@ -120,16 +135,26 @@ export function HomeScreen({ navigation }: Props) {
         ) : null}
 
         <HeroCard
-          onSeeSuggestions={() => {
+          ctaLabel={pantryEmpty ? bg.home.ctaAddIngredients : bg.home.ctaSuggestions}
+          onPress={() => {
+            if (pantryEmpty) {
+              setQuickAddItem(null);
+              setQuickAddExistingId(null);
+              setManualAddOpen(true);
+              trackEvent('home_cta_add_ingredients');
+              return;
+            }
             trackEvent('home_cta_suggestions');
             navigation.navigate('Suggestions');
           }}
         />
 
-        <PantrySummaryCard
-          count={items.length}
-          onAdd={() => navigation.navigate('Pantry')}
-        />
+        {pantryEmpty ? null : (
+          <PantrySummaryCard
+            count={items.length}
+            onAdd={() => navigation.navigate('Pantry')}
+          />
+        )}
 
         <UseSoonCard
           items={items}
@@ -139,24 +164,26 @@ export function HomeScreen({ navigation }: Props) {
           }}
         />
 
-        <PrimaryButton
-          title={bg.receipt.homeCta}
-          variant="secondary"
-          iconImageSource={require('../../../../assets/scan-receipt-transparent.png')}
-          onPress={() => {
-            trackEvent('home_scan_receipt');
-            navigation.getParent()?.navigate('ReceiptScan');
-          }}
-          style={{ borderWidth: 1, borderColor: palette.textMuted }}
-        />
+        {showGettingStarted ? null : (
+          <PrimaryButton
+            title={bg.receipt.homeCta}
+            variant="secondary"
+            iconImageSource={require('../../../../assets/scan-receipt-transparent.png')}
+            onPress={() => {
+              trackEvent('home_scan_receipt');
+              navigation.getParent()?.navigate('ReceiptScan');
+            }}
+            style={{ borderWidth: 1, borderColor: palette.textMuted }}
+          />
+        )}
 
         <QuickAddGrid selectedIds={selectedIds} onToggle={handleToggleQuickAdd} />
 
         <AddPantryItemModal
-          visible={quickAddItem != null}
+          visible={quickAddItem != null || manualAddOpen}
           fixedName={quickAddItem?.name}
           defaultUnit={quickAddItem?.defaultUnit}
-          quantityRequired
+          quantityRequired={quickAddItem != null}
           mode={quickAddExistingId ? 'edit' : 'add'}
           initialItem={
             quickAddExistingId
@@ -168,19 +195,18 @@ export function HomeScreen({ navigation }: Props) {
                 })()
               : undefined
           }
-          onClose={() => {
-            setQuickAddItem(null);
-            setQuickAddExistingId(null);
-          }}
-          onSubmit={handleQuickAddSubmit}
+          onClose={closeAddModal}
+          onSubmit={handleAddSubmit}
         />
 
-        <PremiumCtaCard
-          onExplore={() => {
-            trackEvent('home_open_paywall');
-            navigation.getParent()?.navigate('Paywall');
-          }}
-        />
+        {showGettingStarted ? null : (
+          <PremiumCtaCard
+            onExplore={() => {
+              trackEvent('home_open_paywall');
+              navigation.getParent()?.navigate('Paywall');
+            }}
+          />
+        )}
       </View>
     </Screen>
   );

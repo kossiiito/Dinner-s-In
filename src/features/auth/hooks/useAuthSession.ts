@@ -1,5 +1,5 @@
 import type { Session, User } from '@supabase/supabase-js';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
   clearLastActiveAt,
@@ -14,6 +14,7 @@ import {
 import { clearAuthScopedState } from '@/features/auth/authScopedState';
 import { useGettingStartedStore } from '@/features/home/state/gettingStartedStore';
 import { formatSupabaseNetworkError, getSupabase } from '@/shared/api/supabase';
+import { afterOnboardingHydration, useOnboardingStore } from '@/shared/storage/onboardingStore';
 
 let observedUserId: string | null | undefined;
 
@@ -25,13 +26,22 @@ function wasRecentlyCreated(user: User): boolean {
 }
 
 function reconcileAuthScopedState(user: User | null): void {
-  const userId = user?.id ?? null;
-  if (observedUserId === userId) return;
-  observedUserId = userId;
-  clearAuthScopedState();
-  useGettingStartedStore
-    .getState()
-    .setCurrentUser(userId, user ? wasRecentlyCreated(user) : false);
+  afterOnboardingHydration(() => {
+    const userId = user?.id ?? null;
+    if (observedUserId === userId) return;
+    const previous = observedUserId;
+    observedUserId = userId;
+    const { ownerUserId, hydrationFailed } = useOnboardingStore.getState();
+    // The first resolve of a restored session is not an account switch.
+    // Wiping here used to drop unsynced spice rack and allergen edits
+    // before the remote merge could see them.
+    const keepPreferences =
+      !hydrationFailed && previous === undefined && (ownerUserId == null || ownerUserId === userId);
+    clearAuthScopedState({ keepPreferences });
+    useGettingStartedStore
+      .getState()
+      .setCurrentUser(userId, user ? wasRecentlyCreated(user) : false);
+  });
 }
 
 type AuthSessionState = {
@@ -40,6 +50,7 @@ type AuthSessionState = {
   userId: string | undefined;
   isLoading: boolean;
   isPasswordRecovery: boolean;
+  finishPasswordRecovery: () => void;
   signOut: () => Promise<void>;
 };
 
@@ -110,6 +121,11 @@ export function useAuthSession(): AuthSessionState {
     };
   }, []);
 
+  const finishPasswordRecovery = useCallback(() => {
+    clearPasswordRecoveryPending();
+    setIsPasswordRecovery(false);
+  }, []);
+
   const signOut = async () => {
     const sb = getSupabase();
     try {
@@ -125,6 +141,7 @@ export function useAuthSession(): AuthSessionState {
     userId: session?.user?.id,
     isLoading,
     isPasswordRecovery,
+    finishPasswordRecovery,
     signOut,
   };
 }

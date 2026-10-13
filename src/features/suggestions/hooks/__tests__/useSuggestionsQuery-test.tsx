@@ -8,6 +8,7 @@ import {
   useGenerateSuggestion,
 } from '@/features/suggestions/hooks/useSuggestionsQuery';
 import { sampleMealRecipe } from '@/test/fixtures/mealRecipe';
+import { useOnboardingStore } from '@/shared/storage/onboardingStore';
 import { functionsInvoke, supabaseAuth } from '@/test/mocks/supabase';
 
 jest.mock('expo-crypto', () => ({
@@ -70,6 +71,26 @@ describe('parseMealGenerationResult', () => {
 });
 
 describe('useGenerateSuggestion', () => {
+  beforeEach(() => {
+    useOnboardingStore.setState({ preferencesLoadFailed: false });
+  });
+
+  test('rejects before invoking the function when preferences failed to load', async () => {
+    useOnboardingStore.setState({ preferencesLoadFailed: true });
+    supabaseAuth.getSession.mockResolvedValue({
+      data: { session: { access_token: 'test-token' } },
+      error: null,
+    });
+    const { result } = await renderHook(() => useGenerateSuggestion(), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ ingredients: ['eggs'], pantryMode: 'pantry_only' })).rejects.toThrow(
+        'PREFERENCES_UNAVAILABLE',
+      );
+    });
+    expect(functionsInvoke).not.toHaveBeenCalled();
+  });
+
   test('requires a session before calling the edge function', async () => {
     const { result } = await renderHook(() => useGenerateSuggestion(), { wrapper: createWrapper() });
 

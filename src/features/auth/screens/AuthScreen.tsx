@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, TextInput, View, ViewStyle } from 'react-native';
 
 import { MIN_PASSWORD_LENGTH, useAuthActions } from '@/features/auth/hooks/useAuthActions';
@@ -13,8 +13,19 @@ import { AppText } from '@/shared/ui/AppText';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
 
-type Step = 'providers' | 'otp-sent' | 'verify';
+type Step = 'providers' | 'forgot' | 'reset';
 type PasswordMode = 'login' | 'register';
+
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LINK_HIT_SLOP = { top: 14, bottom: 14, left: 12, right: 12 };
+
+function isValidEmail(value: string): boolean {
+  return EMAIL_SHAPE.test(value.trim());
+}
+
+function openHttps(url: string) {
+  if (url.startsWith('https://')) void Linking.openURL(url);
+}
 
 export function AuthScreen() {
   const { palette } = useAppTheme();
@@ -22,29 +33,31 @@ export function AuthScreen() {
     signInWithGoogle,
     signInWithApple,
     signInWithFacebook,
-    signInWithEmailOtp,
-    verifyOtp,
     signInWithPassword,
     signUpWithPassword,
     requestPasswordReset,
     updatePassword,
   } = useAuthActions();
-  const { isPasswordRecovery } = useAuthSession();
+  const { isPasswordRecovery, finishPasswordRecovery } = useAuthSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [otp, setOtp] = useState('');
-  const [step, setStep] = useState<Step | 'forgot' | 'reset'>('providers');
+  const [step, setStep] = useState<Step>('providers');
   const [passwordMode, setPasswordMode] = useState<PasswordMode>('login');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const passwordRef = useRef<TextInput>(null);
+  const confirmPasswordRef = useRef<TextInput>(null);
 
   React.useEffect(() => {
     if (isPasswordRecovery) setStep('reset');
   }, [isPasswordRecovery]);
 
   const run = async (fn: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -53,6 +66,7 @@ export function AuthScreen() {
     } catch (e) {
       setError(e instanceof Error ? e.message : bg.common.error);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -60,6 +74,7 @@ export function AuthScreen() {
   const submitPassword = () =>
     void run(async () => {
       if (!email.trim()) throw new Error(bg.auth.enterEmail);
+      if (!isValidEmail(email)) throw new Error(bg.auth.invalidEmail);
       if (password.length < MIN_PASSWORD_LENGTH) throw new Error(bg.auth.passwordMin);
       if (passwordMode === 'register') {
         if (password !== confirmPassword) throw new Error(bg.auth.passwordMismatch);
@@ -73,22 +88,32 @@ export function AuthScreen() {
   const isRegister = passwordMode === 'register';
   const submitReset = () =>
     void run(async () => {
-      if (password.length < MIN_PASSWORD_LENGTH) throw new Error('New password must be at least 8 characters.');
-      if (password !== confirmPassword) throw new Error('Passwords do not match.');
+      if (password.length < MIN_PASSWORD_LENGTH) throw new Error(bg.auth.passwordMin);
+      if (password !== confirmPassword) throw new Error(bg.auth.passwordMismatch);
       await updatePassword(password);
-      setPassword('');
-      setConfirmPassword('');
-      setNotice('Your password has been updated. You can now sign in.');
-      setStep('providers');
+      finishPasswordRecovery();
     });
 
   const requestReset = () =>
     void run(async () => {
-      if (!email.trim()) throw new Error('Enter your email address.');
+      if (!email.trim()) throw new Error(bg.auth.enterEmail);
+      if (!isValidEmail(email)) throw new Error(bg.auth.invalidEmail);
       await requestPasswordReset(email);
       setStep('forgot');
-      setNotice('Check your email for a password reset link. Open it on this device to continue.');
+      setNotice(bg.auth.resetEmailSent);
     });
+
+  const switchMode = (mode: PasswordMode) => {
+    if (busy || mode === passwordMode) return;
+    setPasswordMode(mode);
+    setError(null);
+    setNotice(null);
+    setConfirmPassword('');
+  };
+
+  const status = (
+    <AuthStatus error={error} notice={notice} dangerColor={palette.danger} successColor={palette.success} />
+  );
 
   return (
     <Screen scroll padded edges={['top', 'left', 'right', 'bottom']}>
@@ -96,169 +121,219 @@ export function AuthScreen() {
         <View style={styles.pad}>
           <View style={styles.header}>
             <AppText variant="title" style={styles.title}>
-              {isRegister ? 'Create account' : 'Welcome back'}
+              {isRegister ? bg.auth.createAccount : bg.auth.welcome}
             </AppText>
           </View>
 
-          {error ? <AppText style={[styles.message, { color: palette.danger }]}>{error}</AppText> : null}
-          {notice ? <AppText style={[styles.message, { color: palette.success }]}>{notice}</AppText> : null}
-
           {step === 'providers' ? (
             <View style={styles.form}>
-              <View style={[styles.modeRow, { backgroundColor: palette.cream }]}>
+              <View style={[styles.modeRow, { backgroundColor: palette.cream }, busy && styles.disabled]}>
                 <Pressable
                   accessibilityRole="tab"
-                  accessibilityState={{ selected: !isRegister }}
-                  onPress={() => setPasswordMode('login')}
+                  accessibilityState={{ selected: !isRegister, disabled: busy }}
+                  disabled={busy}
+                  onPress={() => switchMode('login')}
                   style={[styles.modeButton, !isRegister && { backgroundColor: palette.surface }]}
                 >
-                  <AppText style={!isRegister && { color: palette.primary, fontWeight: '700' }}>Log In</AppText>
+                  <AppText style={!isRegister && { color: palette.primary, fontWeight: '700' }}>{bg.auth.modeLogin}</AppText>
                 </Pressable>
                 <Pressable
                   accessibilityRole="tab"
-                  accessibilityState={{ selected: isRegister }}
-                  onPress={() => setPasswordMode('register')}
+                  accessibilityState={{ selected: isRegister, disabled: busy }}
+                  disabled={busy}
+                  onPress={() => switchMode('register')}
                   style={[styles.modeButton, isRegister && { backgroundColor: palette.surface }]}
                 >
-                  <AppText style={isRegister && { color: palette.primary, fontWeight: '700' }}>Sign Up</AppText>
+                  <AppText style={isRegister && { color: palette.primary, fontWeight: '700' }}>{bg.auth.modeRegister}</AppText>
                 </Pressable>
               </View>
 
-              <AuthField icon="mail-outline" placeholder="Email Address" value={email} onChangeText={setEmail}
-                autoCapitalize="none" keyboardType="email-address" autoComplete="email" textContentType="emailAddress" />
               <AuthField
-                icon="lock-closed-outline"
-                placeholder="Password"
-                value={password}
-                onChangeText={setPassword}
-                secureTextEntry
+                icon="mail-outline"
+                placeholder={bg.auth.email}
+                value={email}
+                onChangeText={setEmail}
                 autoCapitalize="none"
-                autoComplete={isRegister ? 'new-password' : 'password'}
-                textContentType={isRegister ? 'newPassword' : 'password'}
-                fieldStyle={styles.fieldGap}
+                autoCorrect={false}
+                spellCheck={false}
+                keyboardType="email-address"
+                autoComplete="email"
+                textContentType="emailAddress"
+                returnKeyType="next"
+                blurOnSubmit={false}
+                onSubmitEditing={() => passwordRef.current?.focus()}
               />
+              <View>
+                <AuthField
+                  ref={passwordRef}
+                  icon="lock-closed-outline"
+                  placeholder={bg.auth.password}
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoComplete={isRegister ? 'new-password' : 'password'}
+                  textContentType={isRegister ? 'newPassword' : 'password'}
+                  returnKeyType={isRegister ? 'next' : 'done'}
+                  blurOnSubmit={!isRegister}
+                  onSubmitEditing={isRegister ? () => confirmPasswordRef.current?.focus() : submitPassword}
+                  fieldStyle={styles.fieldGap}
+                />
+                {isRegister ? (
+                  <AppText variant="caption" style={styles.passwordHint}>{bg.auth.passwordHint}</AppText>
+                ) : null}
+              </View>
               {isRegister ? (
                 <AuthField
+                  ref={confirmPasswordRef}
                   icon="lock-closed-outline"
-                  placeholder="Confirm Password"
+                  placeholder={bg.auth.confirmPassword}
                   value={confirmPassword}
                   onChangeText={setConfirmPassword}
                   secureTextEntry
                   autoCapitalize="none"
                   autoComplete="new-password"
                   textContentType="newPassword"
+                  returnKeyType="done"
+                  onSubmitEditing={submitPassword}
                   fieldStyle={styles.fieldGap}
                 />
               ) : null}
 
+              {status}
               <PrimaryButton
-                title={isRegister ? 'Create Account' : 'Log In'}
+                title={isRegister ? bg.auth.createAccountAction : bg.auth.modeLogin}
                 variant="primary"
                 loading={busy}
                 onPress={submitPassword}
                 style={styles.buttonGap}
               />
               {!isRegister ? (
-                <Pressable accessibilityRole="button" onPress={() => setStep('forgot')}>
-                  <AppText style={[styles.forgot, { color: palette.primary }]}>Forgot password?</AppText>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: busy }}
+                  disabled={busy}
+                  hitSlop={LINK_HIT_SLOP}
+                  onPress={() => setStep('forgot')}
+                  style={busy ? styles.disabled : undefined}
+                >
+                  <AppText style={[styles.forgot, { color: palette.primary }]}>{bg.auth.forgotPassword}</AppText>
                 </Pressable>
               ) : null}
 
-              <View style={styles.switchRow}>
-                <AppText variant="caption">
-                  {isRegister ? 'Already have an account? ' : "Don't have an account? "}
-                </AppText>
-                <Pressable onPress={() => setPasswordMode(isRegister ? 'login' : 'register')}>
-                  <AppText variant="caption" style={{ color: palette.text, fontWeight: '700' }}>
-                    {isRegister ? 'Log In' : 'Sign Up'}
-                  </AppText>
-                </Pressable>
-              </View>
-
               <View style={styles.divider}>
                 <View style={[styles.dividerLine, { backgroundColor: palette.border }]} />
-                <AppText variant="caption">or</AppText>
+                <AppText variant="caption">{bg.auth.or}</AppText>
                 <View style={[styles.dividerLine, { backgroundColor: palette.border }]} />
               </View>
 
               <View style={styles.socialRow}>
-                <SocialButton icon="logo-google" label="Continue with Google" onPress={() => void run(signInWithGoogle)} />
+                <SocialButton icon="logo-google" label={bg.auth.continueGoogle} disabled={busy} onPress={() => void run(signInWithGoogle)} />
                 {Platform.OS === 'ios' ? (
-                  <SocialButton icon="logo-apple" label="Continue with Apple" onPress={() => void run(signInWithApple)} />
+                  <SocialButton icon="logo-apple" label={bg.auth.continueApple} disabled={busy} onPress={() => void run(signInWithApple)} />
                 ) : null}
-                <SocialButton icon="logo-facebook" label="Continue with Facebook" onPress={() => void run(signInWithFacebook)} />
+                <SocialButton icon="logo-facebook" label={bg.auth.continueFacebook} disabled={busy} onPress={() => void run(signInWithFacebook)} />
               </View>
 
-              <PrimaryButton
-                title="Send email code"
-                variant="ghost"
-                loading={busy}
-                onPress={() =>
-                  void run(async () => {
-                    if (!email.trim()) throw new Error(bg.auth.enterEmail);
-                    await signInWithEmailOtp(email);
-                    setStep('otp-sent');
-                  })
-                }
-                style={styles.otpButton}
-              />
             </View>
           ) : null}
 
           {step === 'forgot' ? (
             <View style={styles.form}>
-              <AppText variant="subtitle">Reset your password</AppText>
-              <AppText variant="muted">Enter your email and we will send a secure reset link.</AppText>
-              <AuthField icon="mail-outline" placeholder="Email Address" value={email} onChangeText={setEmail}
-                autoCapitalize="none" keyboardType="email-address" autoComplete="email" textContentType="emailAddress" />
-              <PrimaryButton title="Send reset email" variant="primary" loading={busy} onPress={requestReset} />
-              <PrimaryButton title="Back to login" variant="secondary" onPress={() => setStep('providers')} />
+              <AppText variant="subtitle">{bg.auth.resetTitle}</AppText>
+              <AppText variant="muted">{bg.auth.resetBody}</AppText>
+              <AuthField
+                icon="mail-outline"
+                placeholder={bg.auth.email}
+                value={email}
+                onChangeText={setEmail}
+                autoCapitalize="none"
+                autoCorrect={false}
+                spellCheck={false}
+                keyboardType="email-address"
+                autoComplete="email"
+                textContentType="emailAddress"
+                returnKeyType="done"
+                onSubmitEditing={requestReset}
+              />
+              {status}
+              <PrimaryButton title={bg.auth.sendReset} variant="primary" loading={busy} onPress={requestReset} />
+              <PrimaryButton title={bg.auth.backToLogin} variant="secondary" onPress={() => setStep('providers')} />
             </View>
           ) : null}
 
           {step === 'reset' ? (
             <View style={styles.form}>
-              <AppText variant="subtitle">Create a new password</AppText>
-              <AppText variant="muted">Your identity was verified through the secure email recovery link.</AppText>
-              <AuthField icon="lock-closed-outline" placeholder="New password" value={password} onChangeText={setPassword}
-                secureTextEntry autoCapitalize="none" autoComplete="new-password" textContentType="newPassword" />
-              <AuthField icon="lock-closed-outline" placeholder="Confirm new password" value={confirmPassword}
-                onChangeText={setConfirmPassword} secureTextEntry autoCapitalize="none" autoComplete="new-password"
-                textContentType="newPassword" fieldStyle={styles.fieldGap} />
-              <PrimaryButton title="Update password" variant="primary" loading={busy} onPress={submitReset} />
+              <AppText variant="subtitle">{bg.auth.newPasswordTitle}</AppText>
+              <AppText variant="muted">{bg.auth.newPasswordBody}</AppText>
+              <AuthField
+                ref={passwordRef}
+                icon="lock-closed-outline"
+                placeholder={bg.auth.newPassword}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+                autoCapitalize="none"
+                autoComplete="new-password"
+                textContentType="newPassword"
+                returnKeyType="next"
+                blurOnSubmit={false}
+                onSubmitEditing={() => confirmPasswordRef.current?.focus()}
+              />
+              <AuthField
+                ref={confirmPasswordRef}
+                icon="lock-closed-outline"
+                placeholder={bg.auth.confirmNewPassword}
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                secureTextEntry
+                autoCapitalize="none"
+                autoComplete="new-password"
+                textContentType="newPassword"
+                returnKeyType="done"
+                onSubmitEditing={submitReset}
+                fieldStyle={styles.fieldGap}
+              />
+              {status}
+              <PrimaryButton title={bg.auth.updatePassword} variant="primary" loading={busy} onPress={submitReset} />
             </View>
           ) : null}
 
-          {step === 'otp-sent' || step === 'verify' ? (
-            <View style={styles.form}>
-              <AppText variant="muted">{bg.auth.otpSent} {email}</AppText>
-              <AuthField icon="keypad-outline" value={otp} onChangeText={setOtp} placeholder="6-digit code"
-                keyboardType="number-pad" fieldStyle={styles.fieldGap} />
-              <PrimaryButton title="Verify code" variant="primary" loading={busy} onPress={() => void run(async () => {
-                if (!otp.trim()) throw new Error(bg.auth.enterCode);
-                await verifyOtp(email, otp);
-              })} style={styles.buttonGap} />
-              <PrimaryButton title="Use a different email" variant="secondary" onPress={() => setStep('providers')} />
+          <View style={styles.legal}>
+            <AppText variant="caption" style={styles.legalText}>{bg.auth.legalLead}</AppText>
+            <View style={styles.legalRow}>
+              <Pressable accessibilityRole="link" hitSlop={LINK_HIT_SLOP} onPress={() => openHttps(env.termsUrl)}>
+                <AppText variant="caption" style={[styles.legalLink, { color: palette.text }]}>{bg.auth.terms}</AppText>
+              </Pressable>
+              <AppText variant="caption" style={styles.legalText}>{` ${bg.auth.legalAnd} `}</AppText>
+              <Pressable accessibilityRole="link" hitSlop={LINK_HIT_SLOP} onPress={() => openHttps(env.privacyUrl)}>
+                <AppText variant="caption" style={[styles.legalLink, { color: palette.text }]}>{bg.auth.privacy}</AppText>
+              </Pressable>
             </View>
-          ) : null}
-
-          <AppText variant="caption" style={styles.legal}>
-            By continuing, you agree to our{'\n'}
-            <AppText
-              variant="caption"
-              style={{ color: palette.text, fontWeight: '600' }}
-              onPress={() => void Linking.openURL(env.termsUrl)}
-            >Terms of Service</AppText>
-            {' and '}
-            <AppText
-              variant="caption"
-              style={{ color: palette.text, fontWeight: '600' }}
-              onPress={() => void Linking.openURL(env.privacyUrl)}
-            >Privacy Policy</AppText>
-          </AppText>
+          </View>
         </View>
       </KeyboardAvoidingView>
     </Screen>
+  );
+}
+
+function AuthStatus({
+  error,
+  notice,
+  dangerColor,
+  successColor,
+}: {
+  error: string | null;
+  notice: string | null;
+  dangerColor: string;
+  successColor: string;
+}) {
+  if (!error && !notice) return null;
+  return (
+    <View accessibilityLiveRegion="polite">
+      {error ? <AppText style={[styles.message, { color: dangerColor }]}>{error}</AppText> : null}
+      {notice ? <AppText style={[styles.message, { color: successColor }]}>{notice}</AppText> : null}
+    </View>
   );
 }
 
@@ -267,28 +342,61 @@ type AuthFieldProps = Omit<React.ComponentProps<typeof TextInput>, 'style'> & {
   fieldStyle?: ViewStyle;
 };
 
-function AuthField({ icon, fieldStyle, ...props }: AuthFieldProps) {
+const AuthField = React.forwardRef<TextInput, AuthFieldProps>(function AuthField(
+  { icon, fieldStyle, secureTextEntry, ...props },
+  ref,
+) {
   const { palette } = useAppTheme();
+  const [hidden, setHidden] = useState(true);
+  const isPassword = Boolean(secureTextEntry);
+
   return (
     <View style={[styles.field, { backgroundColor: palette.surface, borderColor: palette.border }, fieldStyle]}>
       <Ionicons name={icon} size={18} color={palette.textMuted} />
-      <TextInput {...props} placeholderTextColor={palette.textMuted} style={[styles.input, { color: palette.text }]} />
+      <TextInput
+        ref={ref}
+        {...props}
+        secureTextEntry={isPassword && hidden}
+        placeholderTextColor={palette.textMuted}
+        style={[styles.input, { color: palette.text }]}
+      />
+      {isPassword ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={hidden ? bg.auth.showPassword : bg.auth.hidePassword}
+          onPress={() => setHidden((value) => !value)}
+          style={styles.eyeButton}
+        >
+          <Ionicons name={hidden ? 'eye-outline' : 'eye-off-outline'} size={20} color={palette.textMuted} />
+        </Pressable>
+      ) : null}
     </View>
   );
-}
+});
 
 type SocialButtonProps = {
   icon: React.ComponentProps<typeof Ionicons>['name'];
   label: string;
+  disabled?: boolean;
   onPress: () => void;
 };
 
-function SocialButton({ icon, label, onPress }: SocialButtonProps) {
+function SocialButton({ icon, label, disabled, onPress }: SocialButtonProps) {
   const { palette } = useAppTheme();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
-      style={({ pressed }) => [styles.socialButton, { backgroundColor: palette.surface, borderColor: palette.border },
-        pressed && styles.pressed]}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: Boolean(disabled) }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.socialButton,
+        { backgroundColor: palette.surface, borderColor: palette.border },
+        disabled && styles.disabled,
+        pressed && !disabled && styles.pressed,
+      ]}
+    >
       <Ionicons name={icon} size={21} color={palette.text} />
     </Pressable>
   );
@@ -305,15 +413,19 @@ const styles = StyleSheet.create({
   modeButton: { flex: 1, alignItems: 'center', paddingVertical: spacing.sm, borderRadius: radius.pill },
   field: { minHeight: 54, borderWidth: 1, borderRadius: radius.xl, flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, gap: spacing.md },
   input: { flex: 1, ...typography.input, paddingVertical: spacing.md },
+  eyeButton: { width: 44, height: 44, marginRight: -spacing.sm, alignItems: 'center', justifyContent: 'center' },
   fieldGap: { marginTop: spacing.xs },
+  passwordHint: { marginTop: spacing.sm },
   buttonGap: { marginTop: spacing.sm },
-  switchRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center' },
   divider: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginVertical: spacing.xs },
   dividerLine: { flex: 1, height: 1 },
   socialRow: { flexDirection: 'row', justifyContent: 'center', gap: spacing.md },
   socialButton: { width: 48, height: 48, borderRadius: radius.pill, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.7, transform: [{ scale: 0.96 }] },
-  otpButton: { marginTop: spacing.xs },
+  disabled: { opacity: 0.5 },
   forgot: { textAlign: 'center', fontWeight: '600' },
-  legal: { textAlign: 'center', lineHeight: 18, paddingHorizontal: spacing.lg, marginTop: 'auto' },
+  legal: { alignItems: 'center', paddingHorizontal: spacing.lg, marginTop: 'auto' },
+  legalText: { textAlign: 'center', lineHeight: 18 },
+  legalLink: { fontWeight: '600', lineHeight: 18 },
+  legalRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap' },
 });

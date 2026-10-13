@@ -25,8 +25,8 @@ export const env = {
   sentryDsn: process.env.EXPO_PUBLIC_SENTRY_DSN ?? '',
   /** Dev builds stay silent unless this is opted into, to protect the event quota. */
   sentryEnableInDev: process.env.EXPO_PUBLIC_SENTRY_ENABLE_IN_DEV === 'true',
-  privacyUrl: process.env.EXPO_PUBLIC_PRIVACY_URL ?? 'https://example.com/privacy',
-  termsUrl: process.env.EXPO_PUBLIC_TERMS_URL ?? 'https://example.com/terms',
+  privacyUrl: process.env.EXPO_PUBLIC_PRIVACY_URL ?? '',
+  termsUrl: process.env.EXPO_PUBLIC_TERMS_URL ?? '',
 };
 
 export function getRevenueCatApiKey(): string {

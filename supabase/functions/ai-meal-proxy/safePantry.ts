@@ -1,23 +1,149 @@
 /**
  * Removes pantry foods the user cannot eat before they are shown to the model.
- * Letter boundaries keep short allergen stems from hitting longer unrelated words
- * (`egg`/`eggplant`, `nut`/`coconut`) while still allowing a trailing plural s
- * (`cashew`/`cashews`).
+ * A restriction label maps to a group only by an exact normalized name or synonym.
+ * Pantry text then matches on a letter boundary, with one optional trailing s,
+ * so `egg` misses eggplant, `nut` misses coconut, and `butter` misses butternut.
+ * Foods that also belong to a second group live in DERIVED_ALLERGEN_TERMS,
+ * not in that other group's synonym list.
  */
 
 export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
   peanuts: ['peanut', 'peanuts', 'groundnut', 'фъстък', 'фъстъци'],
-  nuts: ['nut', 'nuts', 'almond', 'walnut', 'cashew', 'hazelnut', 'орех', 'орехи', 'бадем', 'лешник'],
-  gluten: ['gluten', 'wheat', 'flour', 'bread', 'pasta', 'глютен', 'пшеница', 'брашно', 'хляб'],
-  dairy: ['dairy', 'milk', 'cheese', 'butter', 'cream', 'yogurt', 'мляко', 'сирене', 'кашкавал', 'сметана'],
-  eggs: ['egg', 'eggs', 'яйце', 'яйца'],
-  fish: ['fish', 'salmon', 'tuna', 'cod', 'риба', 'сьомга', 'тон'],
-  shellfish: ['shellfish', 'shrimp', 'crab', 'lobster', 'mussel', 'скарид', 'рак', 'миди'],
-  soy: ['soy', 'soya', 'tofu', 'соя', 'тофу'],
+  'tree nuts': [
+    'tree nuts',
+    'nut',
+    'nuts',
+    'almond',
+    'almonds',
+    'walnut',
+    'walnuts',
+    'cashew',
+    'cashews',
+    'hazelnut',
+    'hazelnuts',
+    'pistachio',
+    'pecan',
+    'macadamia',
+    'орех',
+    'орехи',
+    'бадем',
+    'бадеми',
+    'кестен',
+    'лешник',
+    'лешници',
+    'шамфъстък',
+    'фисташ',
+  ],
+  gluten: [
+    'gluten',
+    'wheat',
+    'flour',
+    'bread',
+    'pasta',
+    'barley',
+    'rye',
+    'semolina',
+    'bulgur',
+    'couscous',
+    'глютен',
+    'пшеница',
+    'пшенично',
+    'брашно',
+    'хляб',
+    'макарони',
+    'спагети',
+  ],
+  dairy: [
+    'dairy',
+    'milk',
+    'cheese',
+    'butter',
+    'cream',
+    'yogurt',
+    'yoghurt',
+    'whey',
+    'lactose',
+    'parmesan',
+    'mozzarella',
+    'feta',
+    'ricotta',
+    'cheddar',
+    'paneer',
+    'ghee',
+    'buttermilk',
+    'мляко',
+    'млечен',
+    'млечни',
+    'сирене',
+    'кашкавал',
+    'извара',
+    'масло',
+    'сметана',
+    'кисело мляко',
+    'йогурт',
+  ],
+  eggs: ['egg', 'eggs', 'eggwhite', 'egg white', 'яйце', 'яйца', 'жълтък', 'белтък'],
+  fish: [
+    'fish',
+    'salmon',
+    'tuna',
+    'cod',
+    'trout',
+    'sardine',
+    'anchovy',
+    'haddock',
+    'риба',
+    'риби',
+    'сьомга',
+    'тон',
+    'скумрия',
+    'треска',
+    'пъстърва',
+  ],
+  shellfish: [
+    'shellfish',
+    'shrimp',
+    'prawn',
+    'crab',
+    'lobster',
+    'mussel',
+    'clam',
+    'oyster',
+    'scallop',
+    'crayfish',
+    'скарид',
+    'скариди',
+    'рак',
+    'раци',
+    'миди',
+    'стриди',
+    'омар',
+  ],
+  soy: ['soy', 'soya', 'soybean', 'tofu', 'tempeh', 'edamame', 'соев', 'соя', 'тофу'],
   sesame: ['sesame', 'tahini', 'сусам', 'тахини'],
+  celery: ['celery', 'celeriac', 'целина'],
+  mustard: ['mustard', 'горчица'],
+  sulfites: ['sulfite', 'sulphite', 'sulfites', 'sulphites', 'сулфит'],
+  lupin: ['lupin', 'lupine', 'лупин'],
+  molluscs: ['squid', 'octopus', 'calamari', 'snail', 'пулп', 'октопод'],
+};
+
+/** Phrases that belong to a group without being synonyms of a different group. */
+export const DERIVED_ALLERGEN_TERMS: Record<string, string[]> = {
+  mayonnaise: ['eggs'],
+  mayo: ['eggs'],
+  worcestershire: ['fish'],
+  'worcestershire sauce': ['fish'],
+  'fish sauce': ['fish'],
+  'soy sauce': ['soy', 'gluten'],
+  'soya sauce': ['soy', 'gluten'],
+  'sesame oil': ['sesame'],
 };
 
 const MIN_TERM_LENGTH = 3;
+
+export const STRICT_PANTRY_GUARD =
+  'Strict Pantry Mode: Every food ingredient must come from the provided safe pantry list. You may also use baseline staples (water, salt, black pepper, cooking oil) and the owned flavor list. Do not introduce any other external ingredient, sauce, or garnish.';
 
 export type PantryInput = {
   name: string;
@@ -29,6 +155,20 @@ export type SafePantryResult = {
   safe: PantryInput[];
   excluded: PantryInput[];
 };
+
+export type StoredRestrictionRow = {
+  allergens?: readonly string[] | null;
+  diet_tags?: readonly string[] | null;
+};
+
+export type BodyRestrictionInput = {
+  allergens?: readonly string[] | null;
+  diet?: readonly string[] | null;
+};
+
+export type LoadedRestrictions =
+  | { ok: true; row: StoredRestrictionRow | null }
+  | { ok: false };
 
 export function normalizeRestrictionText(value: string): string {
   return value
@@ -60,16 +200,25 @@ export function textContainsRestrictionTerm(text: string, term: string): boolean
   return pattern.test(haystack);
 }
 
-function findCanonicalGroup(term: string): string | null {
+export function findCanonicalGroup(term: string): string | null {
   const norm = normalizeRestrictionText(term);
   if (!norm) return null;
   for (const [group, synonyms] of Object.entries(ALLERGEN_KEYWORDS)) {
-    if (textContainsRestrictionTerm(norm, group) || textContainsRestrictionTerm(group, norm)) return group;
+    if (norm === normalizeRestrictionText(group)) return group;
     for (const synonym of synonyms) {
-      if (textContainsRestrictionTerm(norm, synonym) || textContainsRestrictionTerm(synonym, norm)) return group;
+      if (norm === normalizeRestrictionText(synonym)) return group;
     }
   }
   return null;
+}
+
+export function canonicalGroupsFor(restrictions: readonly string[]): Set<string> {
+  const groups = new Set<string>();
+  for (const restriction of restrictions) {
+    const group = findCanonicalGroup(restriction);
+    if (group) groups.add(group);
+  }
+  return groups;
 }
 
 export function expandRestrictionTerms(restriction: string): string[] {
@@ -87,6 +236,17 @@ export function expandRestrictionTerms(restriction: string): string[] {
   return Array.from(terms).filter((term) => term.length >= MIN_TERM_LENGTH || term.length === norm.length);
 }
 
+export function textMatchesRestriction(text: string, restriction: string): boolean {
+  if (expandRestrictionTerms(restriction).some((term) => textContainsRestrictionTerm(text, term))) {
+    return true;
+  }
+  const group = findCanonicalGroup(restriction);
+  if (!group) return false;
+  return Object.entries(DERIVED_ALLERGEN_TERMS).some(
+    ([phrase, groups]) => groups.includes(group) && textContainsRestrictionTerm(text, phrase),
+  );
+}
+
 function pantryFields(item: PantryInput): string[] {
   return [item.name, item.category ?? '', ...(item.aliases ?? [])].filter((field) => field.trim().length > 0);
 }
@@ -94,12 +254,7 @@ function pantryFields(item: PantryInput): string[] {
 export function pantryItemIsRestricted(item: PantryInput, restrictions: readonly string[]): boolean {
   const fields = pantryFields(item);
   if (fields.length === 0) return false;
-  for (const restriction of restrictions) {
-    const terms = expandRestrictionTerms(restriction);
-    const matched = fields.some((field) => terms.some((term) => textContainsRestrictionTerm(field, term)));
-    if (matched) return true;
-  }
-  return false;
+  return restrictions.some((restriction) => fields.some((field) => textMatchesRestriction(field, restriction)));
 }
 
 export function filterSafePantry(items: readonly PantryInput[], restrictions: readonly string[]): SafePantryResult {
@@ -112,6 +267,24 @@ export function filterSafePantry(items: readonly PantryInput[], restrictions: re
     else safe.push(item);
   }
   return { safe, excluded };
+}
+
+export function findAllergenViolations(ingredients: readonly string[], restrictions: readonly string[]): string[] {
+  if (restrictions.length === 0 || ingredients.length === 0) return [];
+  const uniqueRestrictions = Array.from(
+    new Set(restrictions.map((restriction) => restriction.trim()).filter(Boolean)),
+  );
+  const violations: string[] = [];
+  for (const rawIngredient of ingredients) {
+    if (!rawIngredient.trim()) continue;
+    for (const restriction of uniqueRestrictions) {
+      if (textMatchesRestriction(rawIngredient, restriction)) {
+        violations.push(`${restriction} → ${rawIngredient}`);
+        break;
+      }
+    }
+  }
+  return violations;
 }
 
 export function parsePantryIngredients(value: unknown): PantryInput[] {
@@ -149,4 +322,49 @@ export function restrictNameList(names: readonly string[], restrictions: readonl
     names.map((name) => ({ name })),
     restrictions,
   ).safe.map((item) => item.name);
+}
+
+function unionRestrictionValues(...sources: (readonly string[] | null | undefined)[]): string[] {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const source of sources) {
+    if (!source) continue;
+    for (const value of source) {
+      if (typeof value !== 'string') continue;
+      const trimmed = value.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(trimmed);
+    }
+  }
+  return merged;
+}
+
+/** Body values cannot drop allergens or diet tags stored on the preferences row. */
+export function mergeStoredRestrictions(
+  body: BodyRestrictionInput,
+  loaded: LoadedRestrictions,
+): { allergens: string[]; diet: string[] } {
+  if (!loaded.ok) throw new Error('PREFERENCES_UNAVAILABLE');
+  return {
+    allergens: unionRestrictionValues(body.allergens, loaded.row?.allergens),
+    diet: unionRestrictionValues(body.diet, loaded.row?.diet_tags),
+  };
+}
+
+export function dietarySafetyDirective(terms: readonly string[]): string {
+  return (
+    'CRITICAL DIETARY SAFETY DIRECTIVE:\n' +
+    `The user strictly avoids / is allergic to: ${terms.join(', ')}.\n` +
+    'Under NO circumstances should you suggest, include, or substitute any of these forbidden items or their derivatives, even as common staples, garnishes, stocks, or cooking oils.'
+  );
+}
+
+export function pantrySafetyPrompt(pantryMode: string, avoidanceTerms: readonly string[]): string {
+  const parts: string[] = [];
+  if (avoidanceTerms.length > 0) parts.push(dietarySafetyDirective(avoidanceTerms));
+  if (pantryMode === 'pantry_only') parts.push(STRICT_PANTRY_GUARD);
+  return parts.join('\n');
 }

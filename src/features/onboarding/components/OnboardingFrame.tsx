@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import React, { useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -29,6 +30,10 @@ type Props = {
   ctaDisabled?: boolean;
   footerNote?: string;
   avoidKeyboard?: boolean;
+  /** Center children when they are shorter than the scroll viewport. */
+  centerContent?: boolean;
+  /** Soft brass wash. On for the whole onboarding flow. */
+  warmWash?: boolean;
 };
 
 export function OnboardingFrame({
@@ -40,14 +45,22 @@ export function OnboardingFrame({
   ctaDisabled,
   footerNote,
   avoidKeyboard,
+  centerContent = false,
+  warmWash = true,
 }: Props) {
   const { palette } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const tightTop = step > 1;
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
+  const contentShorter =
+    centerContent &&
+    contentHeight > 0 &&
+    viewportHeight > 0 &&
+    contentHeight + spacing.lg * 2 < viewportHeight;
 
   const body = (
-    <View style={[styles.flex, { paddingTop: tightTop ? spacing.sm : insets.top + EXTRA_TOP_INSET }]}>
-      <View style={[styles.header, tightTop ? styles.headerTight : null]}>
+    <View style={[styles.flex, { paddingTop: insets.top + EXTRA_TOP_INSET }]}>
+      <View style={styles.header}>
         <ProgressBar step={step} total={TOTAL_STEPS} />
         <View style={styles.stepRow}>
           {onBack ? (
@@ -69,11 +82,31 @@ export function OnboardingFrame({
 
       <ScrollView
         style={styles.flex}
-        contentContainerStyle={styles.scroll}
+        onLayout={
+          centerContent
+            ? (event) => {
+                const next = event.nativeEvent.layout.height;
+                setViewportHeight((current) => (current === next ? current : next));
+              }
+            : undefined
+        }
+        contentContainerStyle={contentShorter ? [styles.scroll, styles.scrollCentered] : styles.scroll}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {children}
+        {centerContent ? (
+          <View
+            style={styles.stack}
+            onLayout={(event) => {
+              const next = event.nativeEvent.layout.height;
+              setContentHeight((current) => (current === next ? current : next));
+            }}
+          >
+            {children}
+          </View>
+        ) : (
+          children
+        )}
       </ScrollView>
 
       <View
@@ -97,10 +130,18 @@ export function OnboardingFrame({
 
   return (
     <SafeAreaView style={[styles.flex, { backgroundColor: palette.background }]} edges={['left', 'right']}>
+      {warmWash ? (
+        <LinearGradient
+          colors={[palette.brassSubtleStart, palette.background]}
+          locations={[0, 0.42]}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+      ) : null}
       {avoidKeyboard ? (
         <KeyboardAvoidingView
           style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior="padding"
         >
           {body}
         </KeyboardAvoidingView>
@@ -118,7 +159,6 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md,
     gap: spacing.sm,
   },
-  headerTight: { paddingTop: 0 },
   stepRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -137,6 +177,8 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.lg,
     gap: spacing.lg,
   },
+  scrollCentered: { justifyContent: 'center' },
+  stack: { gap: spacing.lg },
   footer: {
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
