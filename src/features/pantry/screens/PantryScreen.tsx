@@ -1,7 +1,22 @@
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
-import React, { useMemo, useState } from 'react';
-import { Animated, Easing, FlatList, Image, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AccessibilityInfo,
+  Animated,
+  Easing,
+  FlatList,
+  Image,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  UIManager,
+  View,
+} from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { RectButton } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,7 +25,12 @@ import type { MainTabParamList } from '@/app/navigation/types';
 import { AddPantryItemModal, type AddPantryItemResult } from '@/features/pantry/components/AddPantryItemModal';
 import { PantryItemIcon } from '@/features/pantry/components/PantryItemIcon';
 import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
-import type { PantryItem, PantryUnit } from '@/features/pantry/state/pantryStore';
+import {
+  mergeManualPantryAdd,
+  pantryNameKey,
+  type PantryItem,
+  type PantryUnit,
+} from '@/features/pantry/state/pantryStore';
 import {
   QUICK_ADD_ITEMS,
   expiringPantryIds,
@@ -24,13 +44,13 @@ import {
   type QuickAddItem,
 } from '@/features/pantry/utils/pantryDisplay';
 import { bg } from '@/shared/i18n/strings';
-import { palettes } from '@/shared/theme/colors';
 import { subtleShadow } from '@/shared/theme/shadows';
 import { radius, spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
 import { Card } from '@/shared/ui/Card';
-import { Screen } from '@/shared/ui/Screen';
+import { Chip } from '@/shared/ui/Chip';
+import { Screen, useScreenTopInset } from '@/shared/ui/Screen';
 import {
   FLOATING_TAB_ISLAND_HEIGHT,
   floatingTabBarBottomOffset,
@@ -40,6 +60,11 @@ import {
 type Props = BottomTabScreenProps<MainTabParamList, 'Pantry'>;
 
 const FAB_SIZE = 58;
+const MENU_CLOSE_MS = 160;
+const hasNativeBlurView = Boolean(UIManager.getViewManagerConfig('ExpoBlurView'));
+const LIGHT_SCRIM = 'rgba(15, 23, 42, 0.28)';
+const DARK_SCRIM = 'rgba(0, 0, 0, 0.45)';
+const SOLID_SCRIM = 'rgba(15, 23, 42, 0.48)';
 const FILTERS: readonly { id: PantryListFilter; label: string }[] = [
   { id: 'all', label: bg.pantry.filterAll },
   { id: 'expiring', label: bg.pantry.filterExpiring },
@@ -49,11 +74,75 @@ const FILTERS: readonly { id: PantryListFilter; label: string }[] = [
 ];
 
 function AddMenuBackdrop({ opacity }: { opacity: Animated.Value }) {
+  const { scheme } = useAppTheme();
+  const scrim = hasNativeBlurView ? (scheme === 'dark' ? DARK_SCRIM : LIGHT_SCRIM) : SOLID_SCRIM;
+
+  return (
+    <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]}>
+      {hasNativeBlurView ? (
+        <BlurView
+          intensity={24}
+          tint={scheme === 'dark' ? 'dark' : 'light'}
+          experimentalBlurMethod={Platform.OS === 'android' ? 'dimezisBlurView' : undefined}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: scrim }]} />
+    </Animated.View>
+  );
+}
+
+function AddMenuAction({
+  label,
+  icon,
+  progress,
+  enabled,
+  onPress,
+}: {
+  label: string;
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  progress: Animated.Value;
+  enabled: boolean;
+  onPress: () => void;
+}) {
+  const { palette, scheme } = useAppTheme();
+
   return (
     <Animated.View
-      pointerEvents="none"
-      style={[StyleSheet.absoluteFill, { opacity, backgroundColor: 'rgba(0, 0, 0, 0.4)' }]}
-    />
+      pointerEvents={enabled ? 'auto' : 'none'}
+      style={[
+        styles.menuAnimatedOption,
+        {
+          opacity: progress,
+          transform: [
+            {
+              translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [spacing.md, 0] }),
+            },
+          ],
+        },
+      ]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        onPress={onPress}
+        style={({ pressed }) => [
+          styles.menuPill,
+          subtleShadow(scheme),
+          {
+            backgroundColor: palette.card,
+            borderColor: palette.border,
+            opacity: pressed ? 0.88 : 1,
+            transform: [{ scale: pressed ? 0.98 : 1 }],
+          },
+        ]}
+      >
+        <AppText variant="label" numberOfLines={1}>
+          {label}
+        </AppText>
+        <Ionicons name={icon} size={18} color={palette.primary} />
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -93,7 +182,7 @@ export function PantryRow({
           ? palette.border
           : palette.cream;
   const expiryColor =
-    expiry?.tone === 'danger' ? palette.danger : expiry?.tone === 'soon' ? palette.primary : palette.textMuted;
+    expiry?.tone === 'danger' ? palette.danger : expiry?.tone === 'soon' ? palette.brassText : palette.textMuted;
 
   return (
     <ReanimatedSwipeable
@@ -175,10 +264,14 @@ export function PantryRow({
 export function PantryScreen({ navigation }: Props) {
   const { palette, scheme } = useAppTheme();
   const insets = useSafeAreaInsets();
+  const topInset = useScreenTopInset();
   const tabInset = useFloatingTabBarInset();
   const [isAddVisible, setIsAddVisible] = useState(false);
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false);
   const [isAddMenuMounted, setIsAddMenuMounted] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const openAddAfterMenu = React.useRef(false);
+  const pendingAddTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const overlayOpacity = React.useRef(new Animated.Value(0)).current;
   const menuProgress = React.useRef(new Animated.Value(0)).current;
   const scanProgress = React.useRef(new Animated.Value(0)).current;
@@ -198,6 +291,24 @@ export function PantryScreen({ navigation }: Props) {
       return pantryItemMatchesFilter(item, filter, expiringIds);
     });
   }, [expiringIds, filter, items, search]);
+  useEffect(() => {
+    let mounted = true;
+    void AccessibilityInfo.isReduceMotionEnabled().then((enabled) => {
+      if (mounted) setReduceMotion(enabled);
+    });
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+    return () => {
+      mounted = false;
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pendingAddTimer.current) clearTimeout(pendingAddTimer.current);
+    };
+  }, []);
+
   const showQuickAdd = !searchFocused && search.trim().length === 0;
   const fabBottom =
     tabInset > 0
@@ -206,7 +317,17 @@ export function PantryScreen({ navigation }: Props) {
 
   const handleSubmitAdd = (item: AddPantryItemResult) => {
     setIsAddVisible(false);
-    void addItemAndSync(item).catch(() => undefined);
+    const key = pantryNameKey(item.name);
+    const existing = key ? items.find((entry) => pantryNameKey(entry.name) === key) : undefined;
+    if (!existing) {
+      void addItemAndSync(item).catch(() => undefined);
+      return;
+    }
+    const merged = mergeManualPantryAdd([existing], item)[0];
+    void updateItemAndSync(existing.id, {
+      quantity: merged?.quantity,
+      unit: merged?.unit,
+    }).catch(() => undefined);
   };
 
   const handleSubmitEdit = (result: AddPantryItemResult) => {
@@ -242,6 +363,13 @@ export function PantryScreen({ navigation }: Props) {
     manualProgress.stopAnimation();
     setIsAddMenuMounted(true);
     setIsAddMenuOpen(true);
+    if (reduceMotion) {
+      overlayOpacity.setValue(1);
+      menuProgress.setValue(1);
+      scanProgress.setValue(1);
+      manualProgress.setValue(1);
+      return;
+    }
     overlayOpacity.setValue(0);
     menuProgress.setValue(0);
     scanProgress.setValue(0);
@@ -260,17 +388,17 @@ export function PantryScreen({ navigation }: Props) {
         useNativeDriver: true,
       }),
       Animated.sequence([
-        Animated.timing(scanProgress, {
+        Animated.timing(manualProgress, {
           toValue: 1,
-          duration: 220,
-          delay: 35,
+          duration: 200,
+          delay: 40,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
-        Animated.timing(manualProgress, {
+        Animated.timing(scanProgress, {
           toValue: 1,
-          duration: 220,
-          delay: 55,
+          duration: 200,
+          delay: 40,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
@@ -278,39 +406,66 @@ export function PantryScreen({ navigation }: Props) {
     ]).start();
   };
 
-  const closeAddMenu = () => {
+  const showPendingAdd = () => {
+    if (pendingAddTimer.current) {
+      clearTimeout(pendingAddTimer.current);
+      pendingAddTimer.current = null;
+    }
+    if (!openAddAfterMenu.current) return;
+    openAddAfterMenu.current = false;
+    setIsAddVisible(true);
+  };
+
+  const closeAddMenu = (openAdd = false) => {
+    openAddAfterMenu.current = openAdd;
     overlayOpacity.stopAnimation();
     menuProgress.stopAnimation();
     scanProgress.stopAnimation();
     manualProgress.stopAnimation();
     setIsAddMenuOpen(false);
+    const unmountMenu = () => {
+      setIsAddMenuMounted(false);
+      if (Platform.OS === 'ios') {
+        pendingAddTimer.current = setTimeout(showPendingAdd, 300);
+        return;
+      }
+      showPendingAdd();
+    };
+    if (reduceMotion) {
+      overlayOpacity.setValue(0);
+      menuProgress.setValue(0);
+      scanProgress.setValue(0);
+      manualProgress.setValue(0);
+      unmountMenu();
+      return;
+    }
     Animated.parallel([
       Animated.timing(overlayOpacity, {
         toValue: 0,
-        duration: 180,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(menuProgress, {
-        toValue: 0,
-        duration: 180,
+        duration: MENU_CLOSE_MS,
         easing: Easing.in(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(scanProgress, {
         toValue: 0,
-        duration: 130,
+        duration: MENU_CLOSE_MS,
         easing: Easing.in(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(manualProgress, {
         toValue: 0,
-        duration: 130,
+        duration: MENU_CLOSE_MS,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(menuProgress, {
+        toValue: 0,
+        duration: MENU_CLOSE_MS,
         easing: Easing.in(Easing.cubic),
         useNativeDriver: true,
       }),
     ]).start(({ finished }) => {
-      if (finished) setIsAddMenuMounted(false);
+      if (finished) unmountMenu();
     });
   };
 
@@ -338,29 +493,15 @@ export function PantryScreen({ navigation }: Props) {
         decelerationRate="fast"
         contentContainerStyle={styles.filterRow}
       >
-        {FILTERS.map((option) => {
-          const selected = option.id === filter;
-          return (
-            <Pressable
-              key={option.id}
-              accessibilityRole="button"
-              accessibilityLabel={option.label}
-              accessibilityState={{ selected }}
-              onPress={() => setFilter(option.id)}
-              style={[
-                styles.filterChip,
-                {
-                  backgroundColor: selected ? palette.primaryMuted : scheme === 'dark' ? palette.border : palette.cream,
-                  borderColor: selected ? palette.primary : palette.border,
-                },
-              ]}
-            >
-              <AppText style={{ color: selected ? palette.brassText : palette.text, fontWeight: selected ? '600' : '500' }}>
-                {option.label}
-              </AppText>
-            </Pressable>
-          );
-        })}
+        {FILTERS.map((option) => (
+          <Chip
+            key={option.id}
+            label={option.label}
+            selected={option.id === filter}
+            accessibilityLabel={option.label}
+            onPress={() => setFilter(option.id)}
+          />
+        ))}
       </ScrollView>
       {showQuickAdd ? (
         <View style={styles.shelf}>
@@ -385,7 +526,7 @@ export function PantryScreen({ navigation }: Props) {
                 <PantryItemIcon name={preset.name} category={preset.category} size={16} />
                 <AppText style={{ color: palette.text }}>{preset.name}</AppText>
                 <View style={[styles.plusBadge, { backgroundColor: palette.primary }]}>
-                  <AppText style={styles.plusLabel}>+</AppText>
+                  <AppText style={[styles.plusLabel, { color: palette.primaryContrast }]}>+</AppText>
                 </View>
               </Pressable>
             ))}
@@ -405,7 +546,7 @@ export function PantryScreen({ navigation }: Props) {
   );
 
   return (
-    <Screen padded edges={['top', 'left', 'right']}>
+    <Screen padded edges={['left', 'right']}>
       <FlatList
         data={filteredItems}
         keyExtractor={(item) => item.id}
@@ -447,7 +588,10 @@ export function PantryScreen({ navigation }: Props) {
         }
         contentContainerStyle={[
           styles.listContent,
-          { paddingBottom: (tabInset || spacing.xxxl * 3) + FAB_SIZE + spacing.lg },
+          {
+            paddingTop: topInset,
+            paddingBottom: (tabInset || spacing.xxxl * 3) + FAB_SIZE + spacing.lg,
+          },
         ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -460,7 +604,8 @@ export function PantryScreen({ navigation }: Props) {
         animationType="none"
         statusBarTranslucent
         navigationBarTranslucent
-        onRequestClose={closeAddMenu}
+        onRequestClose={() => closeAddMenu()}
+        onDismiss={showPendingAdd}
       >
         <View style={styles.modalLayer}>
           <AddMenuBackdrop opacity={overlayOpacity} />
@@ -468,13 +613,13 @@ export function PantryScreen({ navigation }: Props) {
             accessibilityRole="button"
             accessibilityLabel="Close add menu"
             accessibilityHint="Dismisses the add options"
-            onPress={closeAddMenu}
+            onPress={() => closeAddMenu()}
             style={StyleSheet.absoluteFill}
           />
           <View
             pointerEvents="box-none"
             style={[
-              styles.fabArea,
+              styles.fabCluster,
               {
                 bottom: fabBottom,
                 right: Math.max(spacing.lg, insets.right + spacing.xs),
@@ -482,78 +627,31 @@ export function PantryScreen({ navigation }: Props) {
             ]}
           >
             <View style={styles.fabMenu}>
-              <Animated.View
-                style={[
-                  styles.menuAnimatedOption,
-                  {
-                    opacity: scanProgress,
-                    transform: [
-                      {
-                        translateY: scanProgress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }),
-                      },
-                    ],
-                  },
-                ]}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={bg.pantry.scanReceipt}
-                  onPress={() => {
-                    closeAddMenu();
-                    navigation.getParent()?.navigate('ReceiptScan');
-                  }}
-                  style={({ pressed }) => [styles.menuOption, { opacity: pressed ? 0.8 : 1 }]}
-                >
-                  <View style={[styles.menuLabelPill, { backgroundColor: palettes.light.card }]}>
-                    <AppText style={[styles.menuLabel, { color: palettes.light.text }]}>{bg.pantry.scanReceipt}</AppText>
-                  </View>
-                  <View style={[styles.menuCircle, subtleShadow(scheme), { backgroundColor: palette.card }]}>
-                    <Image
-                      source={require('../../../../assets/scan-receipt-transparent.png')}
-                      style={styles.scanReceiptIcon}
-                      resizeMode="contain"
-                    />
-                  </View>
-                </Pressable>
-              </Animated.View>
-              <Animated.View
-                style={[
-                  styles.menuAnimatedOption,
-                  {
-                    opacity: manualProgress,
-                    transform: [
-                      {
-                        translateY: manualProgress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }),
-                      },
-                    ],
-                  },
-                ]}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={bg.pantry.add}
-                  onPress={() => {
-                    closeAddMenu();
-                    setIsAddVisible(true);
-                  }}
-                  style={({ pressed }) => [styles.menuOption, { opacity: pressed ? 0.8 : 1 }]}
-                >
-                  <View style={[styles.menuLabelPill, { backgroundColor: palettes.light.card }]}>
-                    <AppText style={[styles.menuLabel, { color: palettes.light.text }]}>{bg.pantry.add}</AppText>
-                  </View>
-                  <View style={[styles.menuCircle, subtleShadow(scheme), { backgroundColor: palette.card }]}>
-                    <Ionicons name="create-outline" size={23} color={palette.primary} />
-                  </View>
-                </Pressable>
-              </Animated.View>
+              <AddMenuAction
+                label={bg.pantry.scanReceipt}
+                icon="receipt-outline"
+                progress={scanProgress}
+                enabled={isAddMenuOpen}
+                onPress={() => {
+                  closeAddMenu();
+                  navigation.getParent()?.navigate('ReceiptScan');
+                }}
+              />
+              <AddMenuAction
+                label={bg.pantry.addProduct}
+                icon="create-outline"
+                progress={manualProgress}
+                enabled={isAddMenuOpen}
+                onPress={() => closeAddMenu(true)}
+              />
             </View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={bg.pantry.addMenuLabel}
               accessibilityHint={bg.pantry.addMenuHint}
               accessibilityState={{ expanded: isAddMenuOpen }}
-              onPress={closeAddMenu}
-              style={[styles.fab, { backgroundColor: palette.primary }]}
+              onPress={() => closeAddMenu()}
+              style={[styles.fab, subtleShadow(scheme), { backgroundColor: palette.primary }]}
             >
               <Animated.View
                 style={{
@@ -564,7 +662,7 @@ export function PantryScreen({ navigation }: Props) {
                   ],
                 }}
               >
-                <Ionicons name="add" size={30} color="#fff" />
+                <Ionicons name="add" size={30} color={palette.primaryContrast} />
               </Animated.View>
             </Pressable>
           </View>
@@ -588,9 +686,9 @@ export function PantryScreen({ navigation }: Props) {
             accessibilityHint={bg.pantry.addMenuHint}
             accessibilityState={{ expanded: false }}
             onPress={openAddMenu}
-            style={[styles.fab, { backgroundColor: palette.primary }]}
+            style={[styles.fab, subtleShadow(scheme), { backgroundColor: palette.primary }]}
           >
-            <Ionicons name="add" size={30} color="#fff" />
+            <Ionicons name="add" size={30} color={palette.primaryContrast} />
           </Pressable>
         </View>
       ) : null}
@@ -622,17 +720,10 @@ const styles = StyleSheet.create({
   },
   searchInput: { flex: 1, paddingHorizontal: spacing.sm, paddingVertical: spacing.sm, fontSize: 16 },
   filterRow: { alignItems: 'center', gap: spacing.sm, paddingRight: spacing.sm },
-  filterChip: {
-    minHeight: 36,
-    paddingHorizontal: 14,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    justifyContent: 'center',
-  },
   shelf: { gap: spacing.sm },
   shelfRow: { alignItems: 'center', gap: spacing.sm, paddingRight: spacing.sm },
   quickChip: {
-    minHeight: 36,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
@@ -648,7 +739,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  plusLabel: { color: '#fff', fontSize: 14, fontWeight: '700', lineHeight: 16 },
+  plusLabel: { fontSize: 14, fontWeight: '700', lineHeight: 16 },
   statusRow: { alignItems: 'center' },
   listContent: { gap: spacing.sm, paddingBottom: spacing.xxxl * 3 },
   empty: { alignItems: 'center', gap: spacing.md, marginTop: spacing.sm },
@@ -661,13 +752,13 @@ const styles = StyleSheet.create({
   },
   emptyGlyph: { width: 48, height: 48 },
   modalLayer: { flex: 1 },
-  swipeContainer: { borderRadius: radius.xl },
+  swipeContainer: { borderRadius: radius.lg },
   item: {
     minHeight: 78,
     flexDirection: 'row',
     alignItems: 'center',
     padding: spacing.md,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     borderWidth: 1,
   },
   itemIcon: {
@@ -703,45 +794,29 @@ const styles = StyleSheet.create({
   },
   deleteLabel: { color: '#fff', fontWeight: '700' },
   fabArea: { position: 'absolute', width: FAB_SIZE, height: FAB_SIZE, zIndex: 6 },
+  fabCluster: { position: 'absolute', alignItems: 'flex-end', zIndex: 6 },
   fabMenu: {
-    position: 'absolute',
-    right: 0,
-    bottom: FAB_SIZE + spacing.sm,
     alignItems: 'flex-end',
     gap: spacing.sm,
+    marginBottom: spacing.xs,
   },
-  menuAnimatedOption: { alignItems: 'flex-end' },
-  menuOption: {
+  menuAnimatedOption: { alignSelf: 'flex-end' },
+  menuPill: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.sm,
-    minHeight: 54,
-  },
-  menuCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  menuLabelPill: {
-    borderRadius: radius.pill,
+    paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
-    minHeight: 36,
-    justifyContent: 'center',
+    borderRadius: radius.pill,
+    borderWidth: 1,
   },
-  menuLabel: { fontSize: 15, fontWeight: '700' },
-  scanReceiptIcon: { width: 20, height: 25 },
   fab: {
     width: FAB_SIZE,
     height: FAB_SIZE,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 6,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
   },
 });

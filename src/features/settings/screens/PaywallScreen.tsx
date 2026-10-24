@@ -56,6 +56,8 @@ const FEATURES = [
 
   { label: bg.paywall.aiMonthly, free: String(F.aiMonthly), premium: String(P.aiMonthly) },
 
+  { label: bg.paywall.picturesMonthly, free: String(F.illustrationMonthly), premium: String(P.illustrationMonthly) },
+
   { label: bg.paywall.receiptWeekly, free: String(F.receiptWeekly), premium: '—' },
 
   { label: bg.paywall.receiptMonthly, free: String(F.receiptMonthly), premium: String(P.receiptMonthly) },
@@ -89,13 +91,35 @@ const FEATURES = [
 
 
 
+function monthlyIntroLine(prices: SubscriptionDisplayPrices): string | null {
+
+  const intro = prices.monthlyIntro;
+
+  if (!intro) return null;
+
+  if (intro.priceString == null) {
+
+    return bg.paywall.monthlyIntroFree.replace('{price}', prices.monthly);
+
+  }
+
+  return bg.paywall.monthlyIntroPaid
+
+    .replace('{intro}', intro.priceString)
+
+    .replace('{price}', prices.monthly);
+
+}
+
+
+
 export function PaywallScreen(_props: Props) {
 
   const { palette, scheme } = useAppTheme();
 
   const billing = getBillingService();
 
-  const [busy, setBusy] = useState<'monthly' | 'yearly' | 'restore' | null>(null);
+  const [busy, setBusy] = useState<'monthly' | 'yearly' | null>(null);
 
   const [error, setError] = useState<string | null>(null);
 
@@ -125,7 +149,7 @@ export function PaywallScreen(_props: Props) {
 
 
 
-  const run = async (action: 'monthly' | 'yearly' | 'restore') => {
+  const run = async (action: 'monthly' | 'yearly') => {
 
     setBusy(action);
 
@@ -133,9 +157,7 @@ export function PaywallScreen(_props: Props) {
 
     try {
 
-      if (action === 'restore') await billing.restorePurchases();
-
-      else await billing.purchasePackage(action);
+      await billing.purchasePackage(action);
 
       setTier(await billing.getPlanTier());
 
@@ -150,6 +172,8 @@ export function PaywallScreen(_props: Props) {
     }
 
   };
+
+  const introLine = monthlyIntroLine(prices);
 
 
 
@@ -272,36 +296,6 @@ export function PaywallScreen(_props: Props) {
           <Badge label={bg.paywall.popular} variant="warning" />
 
           <AppText variant="subtitle" style={{ marginTop: spacing.sm }}>
-
-            {bg.paywall.monthlyPrefix} — {prices.monthly}
-
-          </AppText>
-
-          <AppText variant="muted">{bg.paywall.monthlyDesc}</AppText>
-
-          <PrimaryButton
-
-            title={busy === 'monthly' ? bg.paywall.processing : bg.paywall.subscribeMonthly}
-
-            variant="brass"
-
-            onPress={() => void run('monthly')}
-
-            loading={busy === 'monthly'}
-
-            disabled={tier === 'premium'}
-
-            style={{ marginTop: spacing.md }}
-
-          />
-
-        </Card>
-
-
-
-        <Card style={tier === 'premium' ? { opacity: 0.7 } : undefined}>
-
-          <AppText variant="subtitle">
             {bg.paywall.yearlyPrefix} — {prices.yearly} ({prices.yearlySavingsLabel})
           </AppText>
 
@@ -327,17 +321,35 @@ export function PaywallScreen(_props: Props) {
 
 
 
-        <PrimaryButton
+        <Card style={tier === 'premium' ? { opacity: 0.7 } : undefined}>
 
-          title={busy === 'restore' ? bg.paywall.restoring : bg.paywall.restore}
+          <AppText variant="subtitle">
 
-          variant="ghost"
+            {bg.paywall.monthlyPrefix} — {prices.monthly}
 
-          onPress={() => void run('restore')}
+          </AppText>
 
-          loading={busy === 'restore'}
+          {introLine ? <AppText variant="muted">{introLine}</AppText> : null}
 
-        />
+          <AppText variant="muted">{bg.paywall.monthlyDesc}</AppText>
+
+          <PrimaryButton
+
+            title={busy === 'monthly' ? bg.paywall.processing : bg.paywall.subscribeMonthly}
+
+            variant="secondary"
+
+            onPress={() => void run('monthly')}
+
+            loading={busy === 'monthly'}
+
+            disabled={tier === 'premium'}
+
+            style={{ marginTop: spacing.md }}
+
+          />
+
+        </Card>
 
       </View>
 

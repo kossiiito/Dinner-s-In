@@ -2,6 +2,13 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback } from 'react';
 
+import {
+  clearPendingAuthFlow,
+  classifyAuthCallback,
+  readPendingAuthFlow,
+  savePendingAuthFlow,
+  type PendingAuthFlow,
+} from '@/features/auth/pendingAuthFlow';
 import { useGettingStartedStore } from '@/features/home/state/gettingStartedStore';
 import { env } from '@/shared/api/env';
 import {
@@ -15,6 +22,24 @@ WebBrowser.maybeCompleteAuthSession();
 
 export const MIN_PASSWORD_LENGTH = 8;
 let passwordRecoveryPending = false;
+let callbackQueue: Promise<void> = Promise.resolve();
+
+function enqueue<T>(task: () => Promise<T>): Promise<T> {
+  const result = callbackQueue.then(task);
+  callbackQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+function rememberPendingAuthFlow(flow: PendingAuthFlow): Promise<void> {
+  return enqueue(() => savePendingAuthFlow(flow));
+}
+
+function abandonPendingAuthFlow(): Promise<void> {
+  return enqueue(() => clearPendingAuthFlow());
+}
 
 function mapAuthError(error: unknown): string {
   const msg = formatSupabaseNetworkError(error);
@@ -25,7 +50,7 @@ function mapAuthError(error: unknown): string {
   return msg;
 }
 
-function getRedirectUri(): string {
+export function getRedirectUri(): string {
   // createURL uses the configured custom scheme in dev/release builds and
   // Expo's own exp:// URL when running in Expo Go.
   const redirectTo = Linking.createURL('auth/callback', { scheme: env.appScheme });
@@ -44,43 +69,39 @@ function getRedirectUri(): string {
   return redirectTo;
 }
 
-async function createSessionFromUrl(url: string): Promise<void> {
-  const parsed = new URL(url);
-  const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
-  const queryParams = parsed.searchParams;
-  const callbackError = hashParams.get('error_description') ?? queryParams.get('error_description');
-  if (callbackError) throw new Error(decodeURIComponent(callbackError.replace(/\+/g, ' ')));
-
-  const accessToken = hashParams.get('access_token') ?? queryParams.get('access_token');
-  const refreshToken = hashParams.get('refresh_token') ?? queryParams.get('refresh_token');
-  const code = queryParams.get('code');
-
-  const sb = getSupabase();
-  if (!accessToken && code) {
-    const { error } = await sb.auth.exchangeCodeForSession(code);
-    if (error) throw error;
+async function applyAuthCallback(url: string): Promise<void> {
+  const pending = await readPendingAuthFlow();
+  const decision = classifyAuthCallback(url, pending, Date.now());
+  if (decision.action === 'ignore') {
+    if (decision.clearPending) await clearPendingAuthFlow();
     return;
   }
-  if (!accessToken) return;
-  const recoveryType =
-    hashParams.get('type') ?? queryParams.get('type');
-  if (recoveryType === 'recovery') passwordRecoveryPending = true;
+  if (decision.action === 'reject') {
+    await clearPendingAuthFlow();
+    throw new Error(decision.message);
+  }
 
-  const { error } = await sb.auth.setSession({
-    access_token: accessToken,
-    refresh_token: refreshToken ?? '',
-  });
+  // Consume before the exchange so Linking and the auth browser cannot both redeem this code.
+  await clearPendingAuthFlow();
+  const { error } = await getSupabase().auth.exchangeCodeForSession(decision.code);
   if (error) throw error;
+  // updatePassword refuses to run unless this recovery exchange set the flag.
+  passwordRecoveryPending = decision.kind === 'recovery';
+}
+
+export function createSessionFromUrl(url: string): Promise<void> {
+  return enqueue(() => applyAuthCallback(url));
 }
 
 async function signInWithOAuthProvider(provider: 'google' | 'apple' | 'facebook'): Promise<void> {
   const configError = getSupabaseConfigError();
   if (configError) throw new Error(configError);
 
-  try {
-    const redirectTo = getRedirectUri();
-    const sb = getSupabase();
+  const redirectTo = getRedirectUri();
+  await rememberPendingAuthFlow({ kind: 'oauth', redirectTo, startedAt: Date.now() });
 
+  try {
+    const sb = getSupabase();
     const { data, error } = await sb.auth.signInWithOAuth({
       provider,
       options: {
@@ -95,13 +116,11 @@ async function signInWithOAuthProvider(provider: 'google' | 'apple' | 'facebook'
     const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
     if (result.type === 'success' && result.url) {
       await createSessionFromUrl(result.url);
-    } else {
-      // cancel/dismiss/opened/locked are non-auth terminal states here.
-      // Transport/provider failures are thrown by signInWithOAuth or the
-      // browser call and are handled by the catch below.
       return;
     }
+    await abandonPendingAuthFlow();
   } catch (error) {
+    await abandonPendingAuthFlow();
     throw new Error(formatSupabaseNetworkError(error));
   }
 }
@@ -123,13 +142,15 @@ export function useAuthActions() {
     const configError = getSupabaseConfigError();
     if (configError) throw new Error(configError);
 
+    const redirectTo = getRedirectUri();
+    await rememberPendingAuthFlow({ kind: 'recovery', redirectTo, startedAt: Date.now() });
+
     try {
       const sb = getSupabase();
-      const { error } = await sb.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: getRedirectUri(),
-      });
+      const { error } = await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo });
       if (error) throw error;
     } catch (error) {
+      await abandonPendingAuthFlow();
       throw new Error(formatSupabaseNetworkError(error));
     }
   }, []);
@@ -159,6 +180,7 @@ export function useAuthActions() {
       const { data, error } = await sb.auth.signUp({
         email: email.trim(),
         password,
+        // No pending flow: opening the confirmation link must not create a session.
         options: { emailRedirectTo: getRedirectUri() },
       });
       if (error) throw error;
@@ -200,7 +222,6 @@ export function useAuthActions() {
   };
 }
 
-export { createSessionFromUrl, getRedirectUri };
 export function isPasswordRecoveryPending(): boolean {
   return passwordRecoveryPending;
 }

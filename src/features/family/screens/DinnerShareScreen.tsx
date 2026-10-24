@@ -6,6 +6,7 @@ import { StyleSheet, View } from 'react-native';
 import type { FamilyStackParamList } from '@/app/navigation/types';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { useFamilySelectionStore } from '@/features/family/state/familySelectionStore';
+import { CombinedRestrictions } from '@/features/family/components/CombinedRestrictions';
 import { useDinnerShare } from '@/features/family/state/useDinnerShare';
 import { useHouseholdProfiles } from '@/features/family/state/useHouseholdProfiles';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
@@ -15,7 +16,6 @@ import { spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { AppText } from '@/shared/ui/AppText';
-import { Badge } from '@/shared/ui/Badge';
 import { Card } from '@/shared/ui/Card';
 import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
@@ -23,19 +23,6 @@ import { Screen } from '@/shared/ui/Screen';
 import { ScreenHeader } from '@/shared/ui/ScreenHeader';
 
 type Props = NativeStackScreenProps<FamilyStackParamList, 'DinnerShare'>;
-
-function TagList({ items, empty }: { items: string[]; empty: string }) {
-  if (items.length === 0) {
-    return <AppText variant="muted">{empty}</AppText>;
-  }
-  return (
-    <View style={styles.badgeRow}>
-      {items.map((item) => (
-        <Badge key={item} label={item} variant="warning" />
-      ))}
-    </View>
-  );
-}
 
 export function DinnerShareScreen({ navigation }: Props) {
   const { palette } = useAppTheme();
@@ -95,6 +82,10 @@ export function DinnerShareScreen({ navigation }: Props) {
       })
       .catch((e: unknown) => {
         const message = e instanceof Error ? e.message : bg.family.invalidCode;
+        if (message.includes('join_rate_limited')) {
+          setError(bg.family.joinRateLimited);
+          return;
+        }
         if (isQuotaExceededError(message)) {
           openPaywall();
           return;
@@ -220,13 +211,15 @@ export function DinnerShareScreen({ navigation }: Props) {
           <>
             <Card>
               <AppText variant="subtitle">{bg.family.activeShareTitle}</AppText>
-              <View style={styles.codeRow}>
-                <AppText variant="label">{bg.family.inviteCodeLabel}:</AppText>
-                <AppText variant="title" style={{ letterSpacing: 3 }}>
-                  {summary.share.inviteCode}
-                </AppText>
-              </View>
-              <AppText variant="caption">{bg.family.shareCodeHint}</AppText>
+              {isHost ? (
+                <View style={styles.codeRow}>
+                  <AppText variant="label">{bg.family.inviteCodeLabel}:</AppText>
+                  <AppText variant="title" style={{ letterSpacing: 3 }}>
+                    {summary.share.inviteCode}
+                  </AppText>
+                </View>
+              ) : null}
+              {isHost ? <AppText variant="caption">{bg.family.shareCodeHint}</AppText> : null}
             </Card>
 
             <Card>
@@ -235,33 +228,14 @@ export function DinnerShareScreen({ navigation }: Props) {
                 <View key={m.userId} style={styles.memberRow}>
                   <Ionicons name="person-circle-outline" size={20} color={palette.textMuted} />
                   <AppText variant="muted" style={{ flex: 1 }}>
-                    {m.email ?? m.userId.slice(0, 8)}
-                    {m.userId === summary.share.hostUserId ? ` (${bg.family.hostLabel})` : ''}
+                    {m.email ?? m.userId.slice(0, 8)} ({m.userId === summary.share.hostUserId ? bg.family.hostLabel : bg.family.guestLabel})
                   </AppText>
                 </View>
               ))}
             </Card>
 
             <Card>
-              <AppText variant="subtitle">{bg.family.combinedTitle}</AppText>
-              <View style={{ marginTop: spacing.sm, gap: spacing.sm }}>
-                <View>
-                  <AppText variant="label">{bg.family.combinedAllergens}</AppText>
-                  <TagList items={summary.merged.allergens} empty={bg.family.noneNoted} />
-                </View>
-                <View>
-                  <AppText variant="label">{bg.family.combinedDiet}</AppText>
-                  <TagList items={summary.merged.dietTags} empty={bg.family.noneNoted} />
-                </View>
-                <View>
-                  <AppText variant="label">{bg.family.combinedDislikes}</AppText>
-                  <TagList items={summary.merged.dislikes} empty={bg.family.noneNoted} />
-                </View>
-                <View>
-                  <AppText variant="label">{bg.family.combinedLikes}</AppText>
-                  <TagList items={summary.merged.likes} empty={bg.family.noneNoted} />
-                </View>
-              </View>
+              <CombinedRestrictions merged={summary.merged} />
             </Card>
 
             {myProfiles.length > 0 ? (
@@ -279,11 +253,15 @@ export function DinnerShareScreen({ navigation }: Props) {
                           title={included ? '✓' : '+'}
                           variant={included ? 'primary' : 'ghost'}
                           compact
-                          onPress={() =>
-                            void (included
+                          onPress={() => {
+                            setError(null);
+                            const action = included
                               ? detachProfile(summary.share.id, profile.id)
-                              : attachProfile(summary.share.id, profile.id))
-                          }
+                              : attachProfile(summary.share.id, profile.id);
+                            void action.catch((cause: unknown) => {
+                              setError(cause instanceof Error ? cause.message : bg.common.error);
+                            });
+                          }}
                         />
                       </View>
                     );
@@ -292,15 +270,10 @@ export function DinnerShareScreen({ navigation }: Props) {
               </Card>
             ) : null}
 
-            <PrimaryButton title={bg.family.goToSuggestions} variant="brass" onPress={useInSuggestions} />
+            {isHost ? (
+              <PrimaryButton title={bg.family.goToSuggestions} variant="brass" onPress={useInSuggestions} />
+            ) : null}
 
-            <PrimaryButton
-              title={bg.family.leaveShare}
-              variant="secondary"
-              disabled={isLeavingOrEnding}
-              style={{ borderWidth: 1, borderColor: palette.textMuted }}
-              onPress={() => handleLeave(summary.share.id)}
-            />
             {isHost ? (
               <PrimaryButton
                 title={bg.family.endShare}
@@ -309,7 +282,15 @@ export function DinnerShareScreen({ navigation }: Props) {
                 style={{ borderWidth: 1, borderColor: palette.textMuted }}
                 onPress={() => handleEnd(summary.share.id)}
               />
-            ) : null}
+            ) : (
+              <PrimaryButton
+                title={bg.family.leaveShare}
+                variant="secondary"
+                disabled={isLeavingOrEnding}
+                style={{ borderWidth: 1, borderColor: palette.textMuted }}
+                onPress={() => handleLeave(summary.share.id)}
+              />
+            )}
           </>
         ) : null}
       </View>
@@ -319,7 +300,6 @@ export function DinnerShareScreen({ navigation }: Props) {
 
 const styles = StyleSheet.create({
   content: { marginTop: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl },
-  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: spacing.xs },
   codeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm },
   memberRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm },
   profileToggleRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },

@@ -12,6 +12,13 @@ export function customerInfoWithTier(tier: 'free' | 'premium'): CustomerInfoStub
   };
 }
 
+export const INTRO_ELIGIBILITY_STATUS = {
+  INTRO_ELIGIBILITY_STATUS_UNKNOWN: 0,
+  INTRO_ELIGIBILITY_STATUS_INELIGIBLE: 1,
+  INTRO_ELIGIBILITY_STATUS_ELIGIBLE: 2,
+  INTRO_ELIGIBILITY_STATUS_NO_INTRO_OFFER_EXISTS: 3,
+} as const;
+
 export const LOG_LEVEL = {
   VERBOSE: 'VERBOSE',
   DEBUG: 'DEBUG',
@@ -25,7 +32,13 @@ export const purchasesMock = {
   setLogLevel: jest.fn(async () => undefined),
   logIn: jest.fn(async () => ({ customerInfo: customerInfoWithTier('free') })),
   getCustomerInfo: jest.fn(async () => customerInfoWithTier('free')),
-  getOfferings: jest.fn(async () => ({ current: null, all: {} })),
+  getOfferings: jest.fn(
+    async (): Promise<{ current: unknown; all: unknown }> => ({ current: null, all: {} }),
+  ),
+  checkTrialOrIntroductoryPriceEligibility: jest.fn(
+    async (): Promise<Record<string, { status: number; description: string }>> => ({}),
+  ),
+  INTRO_ELIGIBILITY_STATUS,
   purchasePackage: jest.fn(async () => ({ customerInfo: customerInfoWithTier('free') })),
   restorePurchases: jest.fn(async () => customerInfoWithTier('free')),
   addCustomerInfoUpdateListener: jest.fn(),
@@ -42,6 +55,8 @@ export function resetPurchasesMock(): void {
   purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('free'));
   purchasesMock.getOfferings.mockReset();
   purchasesMock.getOfferings.mockResolvedValue({ current: null, all: {} });
+  purchasesMock.checkTrialOrIntroductoryPriceEligibility.mockReset();
+  purchasesMock.checkTrialOrIntroductoryPriceEligibility.mockResolvedValue({});
   purchasesMock.purchasePackage.mockReset();
   purchasesMock.purchasePackage.mockResolvedValue({ customerInfo: customerInfoWithTier('free') });
   purchasesMock.restorePurchases.mockReset();

@@ -37,6 +37,7 @@ const OWNED_TABLES: Array<{ table: string; column: string }> = [
   { table: 'nutrition_logs', column: 'user_id' },
   { table: 'nutrition_profiles', column: 'user_id' },
   { table: 'receipt_scans', column: 'user_id' },
+  { table: 'recipe_illustration_usage', column: 'user_id' },
   { table: 'favorites', column: 'user_id' },
   { table: 'shopping_items', column: 'user_id' },
   { table: 'pantry_items', column: 'user_id' },

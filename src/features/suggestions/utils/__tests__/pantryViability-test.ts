@@ -64,4 +64,26 @@ describe('assessPantryViability', () => {
       expect(result.recommended_staples).toEqual(['rice', 'canned beans', 'potatoes']);
     }
   });
+
+  test('counts a staple word inside a food name as food', () => {
+    expect(assessPantryViability(['water chestnuts', 'sugar snap peas'])).toEqual({ viable: true });
+    expect(assessPantryViability(['salt pork'])).toEqual({ viable: true });
+    expect(assessPantryViability(['mustard greens', 'tomato'])).toEqual({ viable: true });
+    expect(assessPantryViability(['salted peanuts', 'tomato'])).toEqual({ viable: true });
+  });
+
+  test('keeps real seasonings and liquids from making a meal', () => {
+    const pantries = [
+      ['water'],
+      ['salt'],
+      ['olive oil', 'salt', 'water'],
+      ['rice vinegar'],
+      ['black pepper', 'oil'],
+      ['garlic powder'],
+      ['dijon mustard'],
+    ];
+    for (const pantry of pantries) {
+      expect(assessPantryViability(pantry).viable).toBe(false);
+    }
+  });
 });

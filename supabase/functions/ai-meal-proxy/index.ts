@@ -17,6 +17,7 @@ import {
   normalizeIngredientList,
   stripUnusedIngredients,
 } from './recipeNormalize.ts';
+import { logExcludedPantry, recipeAllergenTextFields } from './recipeAllergenText.ts';
 import { labelsForSpiceIds } from './spiceCatalog.ts';
 import {
   canonicalGroupsFor,
@@ -25,11 +26,19 @@ import {
   mergeStoredRestrictions,
   normalizeRestrictionList,
   pantrySafetyPrompt,
+  boundedRequestStrings,
   parsePantryIngredients,
+  PayloadTooLargeError,
+  REQUEST_STRING_LIMIT,
   restrictNameList,
   textMatchesRestriction,
-  type PantryInput,
 } from './safePantry.ts';
+import {
+  finalizeReservation,
+  parseReservation,
+  runMeteredWork,
+  type ReservationOutcome,
+} from '../_shared/quotaReservation.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -206,8 +215,8 @@ function sanitizePreferences(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object') return {};
   const source = value as Record<string, unknown>;
   return {
-    diet: dedupeStrings(source.diet),
-    allergens: dedupeStrings(source.allergens),
+    diet: dedupeStrings(source.diet, REQUEST_STRING_LIMIT),
+    allergens: dedupeStrings(source.allergens, REQUEST_STRING_LIMIT),
     goals: canonicalGoalIds(source.goals),
     meal_preferences: sanitizeMealPreferences(source.meal_preferences),
     available_spices: sanitizeSpiceLabels(source.available_spices),
@@ -372,7 +381,15 @@ type CombinedRestrictions = {
   member_count: number;
 };
 
-function dedupeStrings(values: unknown): string[] {
+function dedupeStrings(
+  values: unknown,
+  limit?: { maxItems: number; maxLength: number },
+): string[] {
+  if (limit) {
+    const bounded = boundedRequestStrings(values, limit);
+    if (bounded === null) throw new PayloadTooLargeError();
+    return bounded;
+  }
   if (!Array.isArray(values)) return [];
   return Array.from(
     new Set(
@@ -396,9 +413,9 @@ async function resolveCombinedRestrictions(
   extraRestrictions: Record<string, unknown>,
   sharedPreferences: Record<string, unknown>,
 ): Promise<CombinedRestrictions | null> {
-  const allergens = dedupeStrings(extraRestrictions.allergies ?? extraRestrictions.allergens);
-  const dislikes = dedupeStrings(extraRestrictions.dislikes);
-  const likes = dedupeStrings(extraRestrictions.likes);
+  const allergens = dedupeStrings(extraRestrictions.allergies ?? extraRestrictions.allergens, REQUEST_STRING_LIMIT);
+  const dislikes = dedupeStrings(extraRestrictions.dislikes, REQUEST_STRING_LIMIT);
+  const likes = dedupeStrings(extraRestrictions.likes, REQUEST_STRING_LIMIT);
   let dietTags: string[] = [];
   let memberCount = 0;
 
@@ -493,32 +510,104 @@ async function resolveCombinedRestrictions(
   return isEmpty ? null : merged;
 }
 
-async function countGenerations(
-  admin: ReturnType<typeof createClient>,
-  userId: string,
-  since: Date,
-  familyOnly = false,
-): Promise<number> {
-  let query = admin
-    .from('meal_generations')
-    .select('*', { count: 'exact', head: true })
-    .eq('user_id', userId)
-    .gte('created_at', since.toISOString());
+type AdminClient = ReturnType<typeof createClient>;
+type QuotaExceeded = Extract<ReservationOutcome, { outcome: 'quota_exceeded' }>;
 
-  if (familyOnly) {
-    query = query.eq('uses_family_context', true);
+function quotaCount(value: number | undefined): number {
+  if (typeof value !== 'number') throw new Error('quota_count_missing');
+  return value;
+}
+
+function mealQuotaResponse(tier: PlanTier, result: QuotaExceeded): Response {
+  const headers = { ...corsHeaders, 'Content-Type': 'application/json' };
+  if (result.error === 'daily_quota_exceeded') {
+    return new Response(
+      JSON.stringify({
+        error: 'daily_quota_exceeded',
+        code: 'QUOTA_EXCEEDED',
+        tier,
+        daily: quotaCount(result.daily),
+        limit: result.limit,
+      }),
+      { status: 429, headers },
+    );
   }
+  const error = result.error === 'family_filtered_quota_exceeded'
+    ? 'family_filtered_quota_exceeded'
+    : 'monthly_quota_exceeded';
+  return new Response(
+    JSON.stringify({
+      error,
+      code: 'QUOTA_EXCEEDED',
+      tier,
+      monthly: quotaCount(result.monthly),
+      limit: result.limit,
+    }),
+    { status: 429, headers },
+  );
+}
 
-  const { count, error } = await query;
+async function reserveMealGeneration(
+  admin: AdminClient,
+  userId: string,
+  tier: PlanTier,
+  usesFamilyContext: boolean,
+  idempotencyKey: string | null,
+): Promise<ReservationOutcome> {
+  const now = new Date();
+  const limits = QUOTAS[tier];
+  const { data, error } = await admin.rpc('reserve_metered_usage', {
+    p_user_id: userId,
+    p_meter: 'meal_generation',
+    p_plan_tier: tier,
+    p_day_start: sofiaDayStart(now).toISOString(),
+    p_week_start: null,
+    p_month_start: sofiaMonthStart(now).toISOString(),
+    p_daily_limit: limits.daily,
+    p_weekly_limit: null,
+    p_monthly_limit: limits.monthly,
+    p_family_monthly_limit: usesFamilyContext && tier === 'free' ? FAMILY_FILTERED_MONTHLY.free : null,
+    p_uses_family_context: usesFamilyContext,
+    p_idempotency_key: idempotencyKey,
+  });
   if (error) throw error;
-  return count ?? 0;
+  return parseReservation(data);
+}
+
+async function replayStoredRecipe(
+  admin: AdminClient,
+  recipeId: string | null,
+  avoidanceTerms: string[],
+  pantryMode: PantryMode,
+  safeNames: string[],
+  pantryOptions: PantryViabilityOptions,
+): Promise<Response> {
+  if (!recipeId) throw new MealProxyError('GENERATION_FAILED', 500);
+  const { data: recipe } = await admin
+    .from('recipes')
+    .select('id, body_json')
+    .eq('id', recipeId)
+    .single();
+  if (!recipe) throw new MealProxyError('GENERATION_FAILED', 500);
+
+  const stored = recipe.body_json as RecipeBody;
+  if (recipeViolatesRestrictions(stored, avoidanceTerms)) {
+    throw new MealProxyError('ALLERGEN_VIOLATION', 422);
+  }
+  if (pantryMode === 'pantry_only' && !recipeIsViable(stored)) {
+    return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms));
+  }
+  return new Response(
+    JSON.stringify({ status: 'success', ...stored, id: recipe.id, cached: true }),
+    { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+  );
 }
 
 function hasLocalFamilyRestrictions(extraRestrictions: Record<string, unknown>): boolean {
   return (
-    dedupeStrings(extraRestrictions.allergies ?? extraRestrictions.allergens).length > 0 ||
-    dedupeStrings(extraRestrictions.dislikes).length > 0 ||
-    dedupeStrings(extraRestrictions.likes).length > 0
+    dedupeStrings(extraRestrictions.allergies ?? extraRestrictions.allergens, REQUEST_STRING_LIMIT).length > 0 ||
+    dedupeStrings(extraRestrictions.dislikes, REQUEST_STRING_LIMIT).length > 0 ||
+    dedupeStrings(extraRestrictions.likes, REQUEST_STRING_LIMIT).length > 0
   );
 }
 
@@ -528,7 +617,7 @@ function hasLocalFamilyRestrictions(extraRestrictions: Record<string, unknown>):
 // users. `sofiaOffsetMinutes` derives the current UTC offset (handles the
 // EET/EEST DST switch automatically) so the boundary is always Sofia local
 // midnight / month-start, converted back to the correct UTC instant for the
-// `created_at >= X` comparison in `countGenerations`.
+// `created_at >= X` comparison inside reserve_metered_usage.
 function sofiaOffsetMinutes(date: Date): number {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Europe/Sofia',
@@ -558,63 +647,6 @@ function sofiaMonthStart(now: Date): Date {
   const sofiaShifted = new Date(now.getTime() + offsetMin * 60_000);
   const monthStartShifted = Date.UTC(sofiaShifted.getUTCFullYear(), sofiaShifted.getUTCMonth(), 1);
   return new Date(monthStartShifted - offsetMin * 60_000);
-}
-
-async function enforceQuota(
-  admin: ReturnType<typeof createClient>,
-  userId: string,
-  tier: PlanTier,
-  usesFamilyContext: boolean,
-): Promise<void> {
-  const limits = QUOTAS[tier];
-  const now = new Date();
-  const dayStart = sofiaDayStart(now);
-  const monthStart = sofiaMonthStart(now);
-
-  const daily = await countGenerations(admin, userId, dayStart);
-  const monthly = await countGenerations(admin, userId, monthStart);
-
-    if (daily >= limits.daily) {
-    throw new Response(
-      JSON.stringify({ error: 'daily_quota_exceeded', code: 'QUOTA_EXCEEDED', tier, daily, limit: limits.daily }),
-      {
-        status: 429,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      },
-    );
-  }
-  if (monthly >= limits.monthly) {
-    throw new Response(
-      JSON.stringify({
-        error: 'monthly_quota_exceeded',
-        code: 'QUOTA_EXCEEDED',
-        tier,
-        monthly,
-        limit: limits.monthly,
-      }),
-      {
-        status: 429,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      },
-    );
-  }
-
-  if (usesFamilyContext && tier === 'free') {
-    const familyMonthly = await countGenerations(admin, userId, monthStart, true);
-    const familyLimit = FAMILY_FILTERED_MONTHLY.free;
-    if (familyMonthly >= familyLimit) {
-      throw new Response(
-        JSON.stringify({
-          error: 'family_filtered_quota_exceeded',
-          code: 'QUOTA_EXCEEDED',
-          tier,
-          monthly: familyMonthly,
-          limit: familyLimit,
-        }),
-        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-  }
 }
 
 const USE_SOON_INSTRUCTION =
@@ -658,16 +690,6 @@ function flavorInventoryInstruction(spices: readonly string[]): string {
 - These staples and owned flavor items never count as a meal by themselves.`;
 }
 
-function recipeAllergenTextFields(recipe: RecipeBody): string[] {
-  const ingredients = Array.isArray(recipe?.ingredients) ? recipe.ingredients : [];
-  const steps = Array.isArray(recipe?.steps) ? recipe.steps : [];
-  return [
-    ...ingredients.map((ingredient) => (typeof ingredient?.name === 'string' ? ingredient.name : '')),
-    typeof recipe?.title === 'string' ? recipe.title : '',
-    ...steps.filter((step): step is string => typeof step === 'string'),
-  ].filter(Boolean);
-}
-
 /** A stored recipe we cannot inspect is treated as unsafe. */
 function recipeViolatesRestrictions(recipe: RecipeBody, restrictions: readonly string[]): boolean {
   if (!recipe || !Array.isArray(recipe.ingredients) || !Array.isArray(recipe.steps)) return true;
@@ -684,18 +706,10 @@ function collectAvoidanceTerms(
     ...dedupeStrings(preferences.excluded_ingredients),
     ...dedupeStrings(combined?.allergens),
     ...dedupeStrings(combined?.dislikes),
-    ...dedupeStrings(extraRestrictions.allergies ?? extraRestrictions.allergens),
-    ...dedupeStrings(extraRestrictions.dislikes),
-    ...dedupeStrings(extraRestrictions.excludedIngredients),
+    ...dedupeStrings(extraRestrictions.allergies ?? extraRestrictions.allergens, REQUEST_STRING_LIMIT),
+    ...dedupeStrings(extraRestrictions.dislikes, REQUEST_STRING_LIMIT),
+    ...dedupeStrings(extraRestrictions.excludedIngredients, REQUEST_STRING_LIMIT),
   ]);
-}
-
-function logExcludedPantry(excluded: readonly PantryInput[]): void {
-  if (excluded.length === 0) return;
-  console.info(
-    'safePantry excluded',
-    excluded.map((item) => item.name),
-  );
 }
 
 type InsufficientIngredients = {
@@ -1070,7 +1084,13 @@ function completionText(content: unknown): string {
     .join('');
 }
 
-type MealProxyErrorCode = 'QUOTA_EXCEEDED' | 'TIMEOUT' | 'GENERATION_FAILED' | 'PREFERENCES_UNAVAILABLE' | 'ALLERGEN_VIOLATION';
+type MealProxyErrorCode =
+  | 'QUOTA_EXCEEDED'
+  | 'TIMEOUT'
+  | 'GENERATION_FAILED'
+  | 'PREFERENCES_UNAVAILABLE'
+  | 'ALLERGEN_VIOLATION'
+  | 'GENERATION_IN_PROGRESS';
 
 class MealProxyError extends Error {
   readonly code: MealProxyErrorCode;
@@ -1294,53 +1314,36 @@ async function callOpenAIWithAllergenGuard(
   );
 }
 
-/**
- * Best-effort dish photo lookup via Unsplash (requires the `UNSPLASH_ACCESS_KEY`
- * Supabase secret). Returns null (never throws) when the key is missing or the
- * request fails, so image lookup failures never block recipe generation.
- */
-async function fetchDishImageUrl(title: string): Promise<string | null> {
-  const accessKey = Deno.env.get('UNSPLASH_ACCESS_KEY');
-  if (!accessKey || !title.trim()) return null;
-
-  try {
-    const url = `https://api.unsplash.com/search/photos?query=${encodeURIComponent(title)}&per_page=1&orientation=landscape`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Client-ID ${accessKey}` },
-    });
-    if (!res.ok) return null;
-
-    const payload = await res.json();
-    const first = payload?.results?.[0];
-    const photoUrl: string | undefined = first?.urls?.regular ?? first?.urls?.small;
-    return typeof photoUrl === 'string' ? photoUrl : null;
-  } catch {
-    return null;
-  }
+function payloadTooLargeResponse(): Response {
+  return new Response(JSON.stringify({ error: 'payload_too_large', code: 'payload_too_large' }), {
+    status: 400,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
 }
 
-/**
- * Ensures a recipe has an `image_url`, fetching it once and persisting the
- * result on the cached `recipes` row so future cache hits (and Favorites)
- * reuse the same image instead of re-querying Unsplash on every read.
- */
-async function ensureRecipeImage(
-  admin: ReturnType<typeof createClient>,
-  recipeId: string,
-  recipeBody: RecipeBody,
-): Promise<RecipeBody> {
-  if (recipeBody.image_url) return recipeBody;
-
-  const imageUrl = await fetchDishImageUrl(recipeBody.title);
-  if (!imageUrl) return recipeBody;
-
-  const updated: RecipeBody = { ...recipeBody, image_url: imageUrl };
-  await admin
-    .from('recipes')
-    .update({ body_json: updated })
-    .eq('id', recipeId)
-    .then(() => undefined, () => undefined);
-  return updated;
+function mealRequestListsTooLarge(body: unknown): boolean {
+  if (!body || typeof body !== 'object') return false;
+  const record = body as Record<string, unknown>;
+  const preferences =
+    record.preferences && typeof record.preferences === 'object' && !Array.isArray(record.preferences)
+      ? (record.preferences as Record<string, unknown>)
+      : {};
+  const extra =
+    record.extra_restrictions &&
+    typeof record.extra_restrictions === 'object' &&
+    !Array.isArray(record.extra_restrictions)
+      ? (record.extra_restrictions as Record<string, unknown>)
+      : {};
+  const lists: unknown[] = [
+    preferences.allergens,
+    preferences.diet,
+    preferences.excluded_ingredients,
+    record.excludedIngredients,
+  ];
+  for (const value of Object.values(extra)) {
+    if (Array.isArray(value)) lists.push(value);
+  }
+  return lists.some((list) => boundedRequestStrings(list) === null);
 }
 
 Deno.serve(async (req) => {
@@ -1384,6 +1387,10 @@ Deno.serve(async (req) => {
 
     const body = await req.json();
     const pantryItems = parsePantryIngredients(body.ingredients);
+    // Size refusal is before the preferences read and before reserveMealGeneration.
+    if (pantryItems === null || mealRequestListsTooLarge(body)) {
+      return payloadTooLargeResponse();
+    }
     const preferences = sanitizePreferences(body.preferences);
     const forceRefresh = body.forceRefresh === true;
     const servings = sanitizeServings(body.servings);
@@ -1397,7 +1404,9 @@ Deno.serve(async (req) => {
     // Premium: an active "Share a dinner" session id whose combined restrictions to fold in.
     const sharedPreferences: Record<string, unknown> =
       body.shared_preferences && typeof body.shared_preferences === 'object' ? body.shared_preferences : {};
-    const excludedIngredients = normalizeRestrictionList(dedupeStrings(body.excludedIngredients));
+    const excludedIngredients = normalizeRestrictionList(
+      dedupeStrings(body.excludedIngredients, REQUEST_STRING_LIMIT),
+    );
     if (excludedIngredients.length > 0) preferences.excluded_ingredients = excludedIngredients;
 
     if (pantryItems.length === 0) {
@@ -1475,156 +1484,142 @@ Deno.serve(async (req) => {
     logExcludedPantry(filteredPantry.excluded);
     const safeNames = filteredPantry.safe.map((item) => item.name);
     const pantryOptions = viabilityOptions(preferences, avoidanceTerms);
+    // Early pantry refusal is before reservation, so it does not count.
     if (pantryMode === 'pantry_only' && !assessPantryViability(safeNames, pantryOptions).viable) {
       return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms));
     }
 
-    const idempotencyKey = req.headers.get('x-idempotency-key');
-    if (idempotencyKey) {
-      const { data: existingGen } = await admin
-        .from('meal_generations')
-        .select('recipe_id')
-        .eq('user_id', userId)
-        .eq('idempotency_key', idempotencyKey)
-        .maybeSingle();
-
-      if (existingGen?.recipe_id) {
-        const { data: recipe } = await admin
-          .from('recipes')
-          .select('id, body_json')
-          .eq('id', existingGen.recipe_id)
-          .single();
-
-        if (recipe) {
-          const stored = recipe.body_json as RecipeBody;
-          if (recipeViolatesRestrictions(stored, avoidanceTerms)) {
-            throw new MealProxyError('ALLERGEN_VIOLATION', 422);
-          }
-          if (pantryMode === 'pantry_only' && !recipeIsViable(stored)) {
-            return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms));
-          }
-          const bodyJson = await ensureRecipeImage(admin, recipe.id, stored);
-          return new Response(
-            JSON.stringify({ status: 'success', ...bodyJson, id: recipe.id, cached: true }),
-            { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-          );
-        }
-      }
-    }
-
-    const hasLocalFamily = hasLocalFamilyRestrictions(extraRestrictions);
-    const shareIdEarly =
-      typeof sharedPreferences.share_id === 'string' ? sharedPreferences.share_id.trim() : '';
-    const usesFamilyContext = hasLocalFamily || Boolean(shareIdEarly);
-    await enforceQuota(admin, userId, tier, usesFamilyContext);
-    const recordedFamilyContext = usesFamilyContext || combinedRestrictions != null;
-
-    const cacheKey = await computeCacheKey(
-      safeNames,
-      preferences,
-      servings,
-      keywords,
-      pantryMode,
-      useSoonOnly,
-      excludedTitles,
-    );
-    // forceRefresh bypasses the cache lookup entirely so the user always gets a
-    // fresh OpenAI generation (still subject to quota below), even when the
-    // inputs hash to a cache entry that already exists.
-    const { data: cached } = forceRefresh
-      ? { data: null }
-      : await admin.from('recipes').select('id, title, body_json').eq('cache_key', cacheKey).maybeSingle();
-
-    // Defensive guard for rows written by older function versions or a
-    // collision in legacy cache data: never return a title the caller excluded.
-    let usableCached =
-      cached && !isExcludedTitle(String(cached.title ?? ''), excludedTitles) ? cached : null;
-
-    let recipeId: string | undefined;
-    let recipeBody: RecipeBody | undefined;
-    let tokensPrompt: number | null = null;
-    let tokensCompletion: number | null = null;
-    let servedFromCache = false;
-
-    if (usableCached) {
-      const cachedRow = usableCached;
-      const stored = cachedRow.body_json as RecipeBody;
-      if (recipeViolatesRestrictions(stored, avoidanceTerms)) {
-        usableCached = null;
-      } else if (pantryMode === 'pantry_only' && !recipeIsViable(stored)) {
-        return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms));
-      } else {
-        servedFromCache = true;
-        recipeId = cachedRow.id;
-        recipeBody = await ensureRecipeImage(admin, recipeId, stored);
-      }
-    }
-    if (!servedFromCache) {
-      const generated = await callOpenAIWithAllergenGuard(
-        safeNames,
-        preferences,
-        servings,
-        keywords,
+    const rawIdempotencyKey = req.headers.get('x-idempotency-key');
+    const idempotencyKey = rawIdempotencyKey && rawIdempotencyKey.trim() ? rawIdempotencyKey.trim() : null;
+    // Fixed before the locked reservation. A share id counts even when the
+    // shared restrictions are empty, so parallel family requests cannot all
+    // pass a limit that is one slot from full.
+    const shareId = typeof sharedPreferences.share_id === 'string' ? sharedPreferences.share_id.trim() : '';
+    const usesFamilyContext = hasLocalFamilyRestrictions(extraRestrictions) || shareId.length > 0;
+    const reservation = await reserveMealGeneration(admin, userId, tier, usesFamilyContext, idempotencyKey);
+    if (reservation.outcome === 'quota_exceeded') return mealQuotaResponse(tier, reservation);
+    if (reservation.outcome === 'in_progress') throw new MealProxyError('GENERATION_IN_PROGRESS', 409);
+    if (reservation.outcome === 'existing_failed') throw new MealProxyError('GENERATION_FAILED', 500);
+    if (reservation.outcome === 'replay') {
+      return await replayStoredRecipe(
+        admin,
+        reservation.recipeId,
+        avoidanceTerms,
         pantryMode,
-        useSoonOnly,
-        excludedTitles,
+        safeNames,
+        pantryOptions,
       );
-      if (generated.status === 'insufficient_ingredients') {
-        return insufficientHttp(generated);
-      }
-      recipeBody = generated.recipe;
-      if (pantryMode === 'pantry_only' && !recipeIsViable(recipeBody)) {
-        return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms));
-      }
-      // Fetch the dish photo once up front so it lands in the cached row
-      // below — later cache hits (and Favorites) reuse it, no re-fetching.
-      const imageUrl = await fetchDishImageUrl(recipeBody.title);
-      if (imageUrl) recipeBody = { ...recipeBody, image_url: imageUrl };
+    }
 
-      // Upsert (not insert) so a forceRefresh re-generation for the same
-      // inputs overwrites the existing cache row instead of failing on the
-      // unique cache_key constraint.
-      const { data: upserted, error: upsertError } = await admin
-        .from('recipes')
-        .upsert(
-          {
-            cache_key: cacheKey,
-            title: recipeBody.title,
-            body_json: recipeBody,
-            model: recipeModel(),
+    return await runMeteredWork(
+      async () => {
+        const cacheKey = await computeCacheKey(
+          safeNames,
+          preferences,
+          servings,
+          keywords,
+          pantryMode,
+          useSoonOnly,
+          excludedTitles,
+        );
+        // forceRefresh bypasses the cache lookup. The reservation above already
+        // counted this call, including when the recipe is served from cache.
+        const { data: cached } = forceRefresh
+          ? { data: null }
+          : await admin.from('recipes').select('id, title, body_json').eq('cache_key', cacheKey).maybeSingle();
+
+        // Defensive guard for rows written by older function versions or a
+        // collision in legacy cache data: never return a title the caller excluded.
+        let usableCached =
+          cached && !isExcludedTitle(String(cached.title ?? ''), excludedTitles) ? cached : null;
+
+        let recipeId: string | undefined;
+        let recipeBody: RecipeBody | undefined;
+        let tokensPrompt: number | null = null;
+        let tokensCompletion: number | null = null;
+        let servedFromCache = false;
+
+        if (usableCached) {
+          const cachedRow = usableCached;
+          const stored = cachedRow.body_json as RecipeBody;
+          if (recipeViolatesRestrictions(stored, avoidanceTerms)) {
+            usableCached = null;
+          } else if (pantryMode === 'pantry_only' && !recipeIsViable(stored)) {
+            return {
+              ok: false,
+              value: insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms)),
+            };
+          } else {
+            servedFromCache = true;
+            recipeId = cachedRow.id;
+            recipeBody = stored;
+          }
+        }
+        if (!servedFromCache) {
+          const generated = await callOpenAIWithAllergenGuard(
+            safeNames,
+            preferences,
+            servings,
+            keywords,
+            pantryMode,
+            useSoonOnly,
+            excludedTitles,
+          );
+          if (generated.status === 'insufficient_ingredients') {
+            return { ok: false, value: insufficientHttp(generated) };
+          }
+          recipeBody = generated.recipe;
+          if (pantryMode === 'pantry_only' && !recipeIsViable(recipeBody)) {
+            return {
+              ok: false,
+              value: insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms)),
+            };
+          }
+          // Upsert (not insert) so a forceRefresh re-generation for the same
+          // inputs overwrites the existing cache row instead of failing on the
+          // unique cache_key constraint.
+          const { data: upserted, error: upsertError } = await admin
+            .from('recipes')
+            .upsert(
+              {
+                cache_key: cacheKey,
+                title: recipeBody.title,
+                body_json: recipeBody,
+                model: recipeModel(),
+              },
+              { onConflict: 'cache_key' },
+            )
+            .select('id')
+            .single();
+
+          if (upsertError) throw upsertError;
+          recipeId = upserted.id;
+        }
+
+        if (!recipeId || !recipeBody) throw new MealProxyError('GENERATION_FAILED', 500);
+
+        return {
+          ok: true,
+          value: new Response(
+            JSON.stringify({ status: 'success', ...recipeBody, id: recipeId, cached: servedFromCache }),
+            { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+          ),
+          patch: {
+            recipe_id: recipeId,
+            prompt_hash: cacheKey.slice(0, 32),
+            tokens_prompt: tokensPrompt,
+            tokens_completion: tokensCompletion,
           },
-          { onConflict: 'cache_key' },
-        )
-        .select('id')
-        .single();
-
-      if (upsertError) throw upsertError;
-      recipeId = upserted.id;
-    }
-
-    if (!recipeId || !recipeBody) throw new MealProxyError('GENERATION_FAILED', 500);
-
-    const { error: genError } = await admin.from('meal_generations').insert({
-      user_id: userId,
-      recipe_id: recipeId,
-      prompt_hash: cacheKey.slice(0, 32),
-      plan_tier: tier,
-      idempotency_key: idempotencyKey,
-      tokens_prompt: tokensPrompt,
-      tokens_completion: tokensCompletion,
-      uses_family_context: recordedFamilyContext,
-    });
-
-    if (genError && !genError.message.includes('duplicate')) {
-      throw genError;
-    }
-
-    return new Response(
-      JSON.stringify({ status: 'success', ...recipeBody, id: recipeId, cached: servedFromCache }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+        };
+      },
+      (status, patch) =>
+        finalizeReservation(status, patch, (values) =>
+          admin.from('meal_generations').update(values).eq('id', reservation.id),
+        ),
     );
   } catch (err) {
     if (err instanceof Response) return err;
+    if (err instanceof PayloadTooLargeError) return payloadTooLargeResponse();
     if (err instanceof MealProxyError) return mealProxyErrorResponse(err);
     if (isTimeoutError(err)) return mealProxyErrorResponse(new MealProxyError('TIMEOUT', 504));
     const message = err instanceof Error ? err.message : 'internal_error';

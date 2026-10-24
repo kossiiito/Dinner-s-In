@@ -17,9 +17,8 @@ type Props = {
 };
 
 export function Chip({ label, selected, onPress, icon, accessibilityRole, accessibilityLabel }: Props) {
-  const { palette, scheme } = useAppTheme();
+  const { palette } = useAppTheme();
   const active = Boolean(selected);
-  const isDark = scheme === 'dark';
 
   return (
     <Pressable
@@ -31,12 +30,8 @@ export function Chip({ label, selected, onPress, icon, accessibilityRole, access
       style={({ pressed }) => [
         styles.chip,
         {
-          borderColor: active ? 'rgba(200, 98, 64, 0.4)' : palette.chipBorder,
-          backgroundColor: active
-            ? isDark
-              ? 'rgba(200, 98, 64, 0.25)'
-              : 'rgba(200, 98, 64, 0.15)'
-            : palette.cream,
+          borderColor: active ? palette.primary : palette.chipBorder,
+          backgroundColor: active ? palette.primaryMuted : palette.cream,
           borderWidth: active ? 2 : 1,
           opacity: pressed && onPress ? 0.88 : 1,
           transform: [{ scale: pressed && onPress ? 0.97 : 1 }],
@@ -45,7 +40,7 @@ export function Chip({ label, selected, onPress, icon, accessibilityRole, access
     >
       <AppText
         style={{
-          color: active ? palette.primary : palette.text,
+          color: active ? palette.brassText : palette.text,
           ...typography.chip,
           fontWeight: active ? '600' : '500',
         }}

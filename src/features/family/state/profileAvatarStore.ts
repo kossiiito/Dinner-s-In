@@ -6,17 +6,19 @@ import type { ProfileAvatarId } from '@/features/family/avatarOptions';
 
 type ProfileAvatarState = {
   avatars: Record<string, ProfileAvatarId>;
+  ownerUserId: string | null;
   setAvatar: (profileId: string, avatarId: ProfileAvatarId) => void;
-  reset: () => void;
+  reset: (ownerUserId?: string | null) => void;
 };
 
 export const useProfileAvatarStore = create<ProfileAvatarState>()(
   persist(
     (set) => ({
       avatars: {},
+      ownerUserId: null,
       setAvatar: (profileId, avatarId) =>
         set((state) => ({ avatars: { ...state.avatars, [profileId]: avatarId } })),
-      reset: () => set({ avatars: {} }),
+      reset: (ownerUserId = null) => set({ avatars: {}, ownerUserId }),
     }),
     {
       name: 'profile-avatar-selections',

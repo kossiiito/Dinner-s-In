@@ -287,32 +287,83 @@ export function findAllergenViolations(ingredients: readonly string[], restricti
   return violations;
 }
 
-export function parsePantryIngredients(value: unknown): PantryInput[] {
+const MAX_PANTRY_ITEMS = 200;
+const MAX_PANTRY_NAME_LENGTH = 80;
+const MAX_PANTRY_ALIASES = 5;
+const MAX_PANTRY_ALIAS_LENGTH = 40;
+
+export const REQUEST_STRING_LIMIT = { maxItems: 40, maxLength: 40 } as const;
+
+export class PayloadTooLargeError extends Error {
+  constructor() {
+    super('payload_too_large');
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
+/** null rejects the list. Callers must not keep a prefix. */
+export function boundedRequestStrings(
+  values: unknown,
+  limit: { maxItems: number; maxLength: number } = REQUEST_STRING_LIMIT,
+): string[] | null {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > limit.maxLength) return null;
+    if (seen.has(trimmed)) continue;
+    if (unique.length >= limit.maxItems) return null;
+    seen.add(trimmed);
+    unique.push(trimmed);
+  }
+  return unique.sort();
+}
+
+function parsePantryEntry(entry: unknown): PantryInput | null | 'over' {
+  if (typeof entry === 'string') {
+    const name = entry.trim();
+    if (!name) return null;
+    if (name.length > MAX_PANTRY_NAME_LENGTH) return 'over';
+    return { name };
+  }
+  if (!entry || typeof entry !== 'object') return null;
+  const record = entry as Record<string, unknown>;
+  if (typeof record.name !== 'string') return null;
+  const name = record.name.trim();
+  if (!name) return null;
+  if (name.length > MAX_PANTRY_NAME_LENGTH) return 'over';
+  const category = typeof record.category === 'string' ? record.category.trim() : '';
+  const aliases: string[] = [];
+  if (Array.isArray(record.aliases)) {
+    for (const alias of record.aliases) {
+      if (typeof alias !== 'string') continue;
+      const trimmed = alias.trim();
+      if (!trimmed) continue;
+      if (trimmed.length > MAX_PANTRY_ALIAS_LENGTH || aliases.length >= MAX_PANTRY_ALIASES) return 'over';
+      aliases.push(trimmed);
+    }
+  }
+  return {
+    name,
+    ...(category ? { category } : {}),
+    ...(aliases.length > 0 ? { aliases } : {}),
+  };
+}
+
+/** null means the pantry is over the cap. The first 200 items are not returned. */
+export function parsePantryIngredients(value: unknown): PantryInput[] | null {
   if (!Array.isArray(value)) return [];
   const items: PantryInput[] = [];
   for (const entry of value) {
-    if (typeof entry === 'string') {
-      const name = entry.trim();
-      if (name) items.push({ name });
-      continue;
-    }
-    if (!entry || typeof entry !== 'object') continue;
-    const record = entry as Record<string, unknown>;
-    if (typeof record.name !== 'string') continue;
-    const name = record.name.trim();
-    if (!name) continue;
-    const category = typeof record.category === 'string' ? record.category.trim() : '';
-    const aliases = Array.isArray(record.aliases)
-      ? record.aliases
-          .filter((alias): alias is string => typeof alias === 'string')
-          .map((alias) => alias.trim())
-          .filter(Boolean)
-      : [];
-    items.push({
-      name,
-      ...(category ? { category } : {}),
-      ...(aliases.length > 0 ? { aliases } : {}),
-    });
+    const item = parsePantryEntry(entry);
+    if (item === 'over') return null;
+    if (!item) continue;
+    // A later item can be the allergen. Dropping it and keeping 200 would skip the filter.
+    if (items.length >= MAX_PANTRY_ITEMS) return null;
+    items.push(item);
   }
   return items;
 }

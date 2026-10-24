@@ -52,6 +52,7 @@ function createQueryBuilder() {
     upsert: () => builder,
     delete: () => builder,
     eq: () => builder,
+    gte: () => builder,
     neq: () => builder,
     in: () => builder,
     order: () => builder,

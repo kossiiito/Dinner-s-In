@@ -9,8 +9,6 @@ import {
 } from '@/features/suggestions/utils/generationProgress';
 import { bg } from '@/shared/i18n/strings';
 
-const STEPS = bg.suggestions.generationSteps;
-
 export type RecipeGenerationPhase = 'idle' | 'pending' | 'success' | 'insufficient' | 'error';
 
 function lightHaptic() {
@@ -19,7 +17,10 @@ function lightHaptic() {
     .catch(() => undefined);
 }
 
-export function useRecipeGenerationProgress(phase: RecipeGenerationPhase) {
+export function useRecipeGenerationProgress(
+  phase: RecipeGenerationPhase,
+  steps: readonly string[] = bg.suggestions.generationSteps,
+) {
   const progress = useSharedValue(0);
   const [stepIndex, setStepIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
@@ -72,14 +73,14 @@ export function useRecipeGenerationProgress(phase: RecipeGenerationPhase) {
       frame = requestAnimationFrame(tick);
     });
     const interval = setInterval(() => {
-      setStepIndex((current) => (current + 1) % STEPS.length);
+      setStepIndex((current) => (steps.length > 0 ? (current + 1) % steps.length : 0));
       lightHaptic();
     }, GENERATION_STEP_MS);
     return () => {
       cancelAnimationFrame(frame);
       clearInterval(interval);
     };
-  }, [phase, progress]);
+  }, [phase, progress, steps]);
 
   useEffect(() => {
     if (phase !== 'success') return;
@@ -107,7 +108,7 @@ export function useRecipeGenerationProgress(phase: RecipeGenerationPhase) {
   return {
     progress: progress as SharedValue<number>,
     stepIndex,
-    message: STEPS[stepIndex] ?? STEPS[0],
+    message: steps[stepIndex] ?? steps[0] ?? '',
     revealed,
     busy,
     reduceMotion,

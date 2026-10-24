@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   clearLastActiveAt,
   signOutIfIdle,
+  signOutLocalSession,
   startSessionIdleAppStateListener,
   touchLastActiveAt,
 } from '@/features/auth/sessionIdle';
@@ -11,12 +12,15 @@ import {
   clearPasswordRecoveryPending,
   isPasswordRecoveryPending,
 } from '@/features/auth/hooks/useAuthActions';
-import { clearAuthScopedState } from '@/features/auth/authScopedState';
+import {
+  clearAuthScopedState,
+  consumeAuthUserTransition,
+  reconcilePersistedAccountStores,
+} from '@/features/auth/authScopedState';
 import { useGettingStartedStore } from '@/features/home/state/gettingStartedStore';
 import { formatSupabaseNetworkError, getSupabase } from '@/shared/api/supabase';
+import { bg } from '@/shared/i18n/strings';
 import { afterOnboardingHydration, useOnboardingStore } from '@/shared/storage/onboardingStore';
-
-let observedUserId: string | null | undefined;
 
 function wasRecentlyCreated(user: User): boolean {
   const createdAt = Date.parse(user.created_at);
@@ -25,19 +29,23 @@ function wasRecentlyCreated(user: User): boolean {
   return ageMs >= 0 && ageMs <= 15 * 60 * 1000;
 }
 
-function reconcileAuthScopedState(user: User | null): void {
+export function reconcileAuthScopedState(user: User | null): void {
   afterOnboardingHydration(() => {
     const userId = user?.id ?? null;
-    if (observedUserId === userId) return;
-    const previous = observedUserId;
-    observedUserId = userId;
+    const transition = consumeAuthUserTransition(userId);
+    if (!transition.changed) return;
     const { ownerUserId, hydrationFailed } = useOnboardingStore.getState();
     // The first resolve of a restored session is not an account switch.
     // Wiping here used to drop unsynced spice rack and allergen edits
     // before the remote merge could see them.
     const keepPreferences =
-      !hydrationFailed && previous === undefined && (ownerUserId == null || ownerUserId === userId);
+      !hydrationFailed &&
+      transition.previous === undefined &&
+      (ownerUserId == null || ownerUserId === userId);
     clearAuthScopedState({ keepPreferences });
+    // Each account store waits for its own hydration. Onboarding owner rules
+    // stay in the preferences flow.
+    reconcilePersistedAccountStores(userId, transition.previous);
     useGettingStartedStore
       .getState()
       .setCurrentUser(userId, user ? wasRecentlyCreated(user) : false);
@@ -51,7 +59,7 @@ type AuthSessionState = {
   isLoading: boolean;
   isPasswordRecovery: boolean;
   finishPasswordRecovery: () => void;
-  signOut: () => Promise<void>;
+  signOut: () => Promise<string | null>;
 };
 
 export function useAuthSession(): AuthSessionState {
@@ -64,7 +72,12 @@ export function useAuthSession(): AuthSessionState {
     let cancelled = false;
     let readyForAuthEvents = false;
 
-    startSessionIdleAppStateListener();
+    const onIdleSignedOut = () => {
+      if (cancelled) return;
+      reconcileAuthScopedState(null);
+      setSession(null);
+    };
+    startSessionIdleAppStateListener(onIdleSignedOut);
 
     const {
       data: { subscription },
@@ -117,6 +130,7 @@ export function useAuthSession(): AuthSessionState {
 
     return () => {
       cancelled = true;
+      startSessionIdleAppStateListener(null);
       subscription.unsubscribe();
     };
   }, []);
@@ -126,13 +140,12 @@ export function useAuthSession(): AuthSessionState {
     setIsPasswordRecovery(false);
   }, []);
 
-  const signOut = async () => {
-    const sb = getSupabase();
-    try {
-      await sb.auth.signOut();
-    } catch (error) {
-      console.warn('[auth] signOut failed', formatSupabaseNetworkError(error));
-    }
+  const signOut = async (): Promise<string | null> => {
+    const outcome = await signOutLocalSession();
+    if (outcome === 'unchanged') return null;
+    setSession(null);
+    reconcileAuthScopedState(null);
+    return outcome === 'offline' ? bg.settings.signedOutOffline : null;
   };
 
   return {

@@ -15,7 +15,6 @@ export function useActiveAllergenRestrictions() {
   const allergens = useOnboardingStore((state) => state.allergens);
   const preferencesLoadFailed = useOnboardingStore((state) => state.preferencesLoadFailed);
   const activeProfileIds = useFamilySelectionStore((state) => state.activeProfileIds);
-  const selectedShareId = useFamilySelectionStore((state) => state.activeShareId);
   const { profiles, isLoading: profilesLoading, error: profilesError } = useHouseholdProfiles();
   const {
     activeShareId: liveShareId,
@@ -27,13 +26,14 @@ export function useActiveAllergenRestrictions() {
   } = useDinnerShare();
 
   const profilesPending = activeProfileIds.length > 0 && (profilesLoading || profilesError != null);
-  const shareSelected = Boolean(selectedShareId);
-  const shareFailed = shareSelected && (activeShareError != null || summaryError != null);
+  const shareFailed = activeShareError != null || (Boolean(liveShareId) && summaryError != null);
   const shareLoading =
-    shareSelected &&
-    (isLoadingActive ||
-      (Boolean(liveShareId) && (isLoadingSummary || summary == null) && summaryError == null));
-  const isHost = Boolean(summary && userId && summary.share.hostUserId === userId && selectedShareId);
+    isLoadingActive ||
+    (Boolean(liveShareId) &&
+      activeShareError == null &&
+      summaryError == null &&
+      (isLoadingSummary || summary == null));
+  const isHost = Boolean(summary && userId && summary.share.hostUserId === userId);
   const activeProfiles = profiles.filter((profile) => activeProfileIds.includes(profile.id));
   const restrictions = mergeAllergenRestrictions(
     allergens,

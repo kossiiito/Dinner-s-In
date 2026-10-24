@@ -42,8 +42,8 @@ export function ThemeToggle() {
 
 const styles = StyleSheet.create({
   btn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',

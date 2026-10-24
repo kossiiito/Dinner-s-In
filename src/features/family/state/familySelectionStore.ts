@@ -10,10 +10,11 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 type FamilySelectionState = {
   activeProfileIds: string[];
   activeShareId: string | null;
+  ownerUserId: string | null;
   toggleProfile: (id: string) => void;
   setActiveShareId: (id: string | null) => void;
   clearProfile: (id: string) => void;
-  reset: () => void;
+  reset: (ownerUserId?: string | null) => void;
 };
 
 export const useFamilySelectionStore = create<FamilySelectionState>()(
@@ -21,6 +22,7 @@ export const useFamilySelectionStore = create<FamilySelectionState>()(
     (set, get) => ({
       activeProfileIds: [],
       activeShareId: null,
+      ownerUserId: null,
       toggleProfile: (id) => {
         const current = get().activeProfileIds;
         set({
@@ -32,7 +34,7 @@ export const useFamilySelectionStore = create<FamilySelectionState>()(
       clearProfile: (id) =>
         set({ activeProfileIds: get().activeProfileIds.filter((p) => p !== id) }),
       setActiveShareId: (id) => set({ activeShareId: id }),
-      reset: () => set({ activeProfileIds: [], activeShareId: null }),
+      reset: (ownerUserId = null) => set({ activeProfileIds: [], activeShareId: null, ownerUserId }),
     }),
     {
       name: 'family-selection-state',

@@ -39,7 +39,7 @@ One primary action per view. Reuse `PrimaryButton` before adding a new control.
 ## Polish
 
 - Depth is one level: `subtleShadow` or `cardShadow`, or `shadow-sm` / `shadow-md` only when NativeWind is actually active. Do not nest cards.
-- Type goes through `AppText`: `title` or `cardTitle` for headers, `body` for content, `muted` / `meta` / `caption` for secondary copy. Use palette tokens so light and dark both stay readable.
+- Type goes through `AppText`: `title` for screen titles, `subtitle` for section and card headers, `cardTitle` for list-item names, `body` for content, and `muted` / `meta` / `caption` for secondary copy. Only `typography.ts` sets `fontFamily`; do not add `fontWeight` to a variant that has a custom family. Use palette tokens so light and dark both stay readable.
 - Overlays may use `expo-blur` with the existing Android `dimezisBlurView` fallback. Do not add a native module for blur.
 - Content loading uses `Skeleton`. A button's pending state may keep `ActivityIndicator`.
 - Empty states need a short title, one next action, and an optional icon. Do not leave a blank region.

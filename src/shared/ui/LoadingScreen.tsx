@@ -15,7 +15,7 @@ type LoadingScreenProps = {
 };
 
 // Android 12+ renders the native splash as a small centred icon and cannot show
-// a full-bleed image, so the fullscreen MealBuddy artwork is drawn here instead
+// a full-bleed image, so the fullscreen Dinner's In artwork is drawn here instead
 // while auth/onboarding state resolves.
 export function LoadingScreen({ onArtworkReady }: LoadingScreenProps) {
   return (

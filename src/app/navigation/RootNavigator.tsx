@@ -5,6 +5,10 @@ import { NavigationContainer } from '@react-navigation/native';
 
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 
+import { Lora_600SemiBold } from '@expo-google-fonts/lora';
+
+import { useFonts } from 'expo-font';
+
 import * as SplashScreen from 'expo-splash-screen';
 
 import React, { useCallback, useEffect } from 'react';
@@ -203,11 +207,14 @@ export function RootNavigator() {
 
   const { session, isLoading: authLoading, isPasswordRecovery } = useAuthSession();
   const { status: preferencesStatus } = useAuthenticatedPreferences();
+  const [fontsLoaded, fontError] = useFonts({ Lora_600SemiBold });
 
   // Real content (onboarding, auth, or main tabs) is only decided once the
   // persisted onboarding flag has loaded and, if onboarding is done, auth has
-  // resolved too.
+  // resolved too. A font failure still continues, so a missing face cannot
+  // leave the splash up.
   const isReady =
+    (fontsLoaded || fontError != null) &&
     !authLoading &&
     (!session ||
       isPasswordRecovery ||

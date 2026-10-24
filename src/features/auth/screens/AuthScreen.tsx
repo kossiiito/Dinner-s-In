@@ -135,7 +135,7 @@ export function AuthScreen() {
                   onPress={() => switchMode('login')}
                   style={[styles.modeButton, !isRegister && { backgroundColor: palette.surface }]}
                 >
-                  <AppText style={!isRegister && { color: palette.primary, fontWeight: '700' }}>{bg.auth.modeLogin}</AppText>
+                  <AppText variant="label" style={!isRegister ? { color: palette.primary } : undefined}>{bg.auth.modeLogin}</AppText>
                 </Pressable>
                 <Pressable
                   accessibilityRole="tab"
@@ -144,7 +144,7 @@ export function AuthScreen() {
                   onPress={() => switchMode('register')}
                   style={[styles.modeButton, isRegister && { backgroundColor: palette.surface }]}
                 >
-                  <AppText style={isRegister && { color: palette.primary, fontWeight: '700' }}>{bg.auth.modeRegister}</AppText>
+                  <AppText variant="label" style={isRegister ? { color: palette.primary } : undefined}>{bg.auth.modeRegister}</AppText>
                 </Pressable>
               </View>
 
@@ -411,7 +411,7 @@ const styles = StyleSheet.create({
   form: { gap: spacing.md },
   modeRow: { flexDirection: 'row', borderRadius: radius.pill, padding: spacing.xs },
   modeButton: { flex: 1, alignItems: 'center', paddingVertical: spacing.sm, borderRadius: radius.pill },
-  field: { minHeight: 54, borderWidth: 1, borderRadius: radius.xl, flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, gap: spacing.md },
+  field: { minHeight: 54, borderWidth: 1, borderRadius: radius.lg, flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, gap: spacing.md },
   input: { flex: 1, ...typography.input, paddingVertical: spacing.md },
   eyeButton: { width: 44, height: 44, marginRight: -spacing.sm, alignItems: 'center', justifyContent: 'center' },
   fieldGap: { marginTop: spacing.xs },

@@ -1,3 +1,4 @@
+import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
@@ -8,6 +9,10 @@ jest.mock('@/features/preferences/components/MealPreferencesSelector', () => ({
 jest.mock('@/features/suggestions/components/RecipeGenerationPreview', () => ({
   RecipeGenerationButton: () => null,
   RecipeGenerationPreview: () => null,
+}));
+
+jest.mock('@/features/suggestions/hooks/useIllustrationQuota', () => ({
+  useIllustrationQuota: () => ({ label: null, tier: 'free' }),
 }));
 
 import { SuggestionsScreen } from '@/features/suggestions/screens/SuggestionsScreen';
@@ -100,6 +105,12 @@ jest.mock('@/features/family/state/useDinnerShare', () => ({
 }));
 
 describe('SuggestionsScreen recipe safety', () => {
+  beforeAll(() => {
+    notifyManager.setScheduler((callback) => {
+      callback();
+    });
+  });
+
   beforeEach(() => {
     mockAddFavorite.mockReset();
     mockAddManyItems.mockReset();
@@ -107,11 +118,16 @@ describe('SuggestionsScreen recipe safety', () => {
   });
 
   test('does not favorite or shop an unsafe recipe', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
     await renderWithTheme(
-      <SuggestionsScreen
-        navigation={{ navigate: jest.fn(), getParent: () => ({ navigate: jest.fn() }) } as never}
-        route={{ key: 'Suggestions', name: 'Suggestions', params: undefined } as never}
-      />,
+      <QueryClientProvider client={queryClient}>
+        <SuggestionsScreen
+          navigation={{ navigate: jest.fn(), getParent: () => ({ navigate: jest.fn() }) } as never}
+          route={{ key: 'Suggestions', name: 'Suggestions', params: undefined } as never}
+        />
+      </QueryClientProvider>,
     );
 
     await fireEvent.press(screen.getByLabelText(bg.suggestions.favorite));

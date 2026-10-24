@@ -4,6 +4,7 @@ import {
   findAllergenViolations,
   isRecipeSafeForRestrictions,
   mergeAllergenRestrictions,
+  recipeTextFields,
 } from '@/features/safety/allergenValidator';
 import {
   ALLERGEN_KEYWORDS as SERVER_ALLERGEN_KEYWORDS,
@@ -51,6 +52,67 @@ describe('allergenValidator', () => {
   test('matches the server allergen tables', () => {
     expect(ALLERGEN_KEYWORDS).toEqual(SERVER_ALLERGEN_KEYWORDS);
     expect(DERIVED_ALLERGEN_TERMS).toEqual(SERVER_DERIVED_ALLERGEN_TERMS);
+  });
+
+  test('checks ingredient notes and leaves the rest of the recipe unread', () => {
+    const dairy = {
+      title: 'Tomato pasta',
+      ingredients: [{ name: 'pasta', notes: 'with parmesan' }],
+      steps: ['Boil the pasta.'],
+    };
+    expect(recipeTextFields(dairy)).toEqual([
+      'pasta',
+      'with parmesan',
+      'Tomato pasta',
+      'Boil the pasta.',
+    ]);
+    expect(findAllergenViolations(recipeTextFields(dairy), ['Dairy'])).toEqual([
+      'Dairy → with parmesan',
+    ]);
+
+    const chopped = {
+      title: 'Tomato pasta',
+      ingredients: [{ name: 'pasta', notes: 'chopped' }],
+      steps: ['Boil the pasta.'],
+    };
+    expect(findAllergenViolations(recipeTextFields(chopped), ['Dairy'])).toEqual([]);
+
+    const salad = {
+      title: 'Tomato pasta',
+      ingredients: [{ name: 'pasta', notes: 'for the salad' }],
+      steps: ['Boil the pasta.'],
+    };
+    expect(findAllergenViolations(recipeTextFields(salad), ['Dairy'])).toEqual([]);
+
+    const shrimp = {
+      title: 'Rice bowl',
+      ingredients: [{ name: 'rice', notes: 'shrimp' }],
+      steps: ['Simmer the rice.'],
+    };
+    expect(findAllergenViolations(recipeTextFields(shrimp), ['Shellfish'])).toEqual([
+      'Shellfish → shrimp',
+    ]);
+
+    const salmon = {
+      title: 'Rice bowl',
+      ingredients: [{ name: 'rice', notes: 'salmon' }],
+      steps: ['Simmer the rice.'],
+    };
+    expect(findAllergenViolations(recipeTextFields(salmon), ['Shellfish'])).toEqual([]);
+
+    const disclaimerOnly = {
+      title: 'Tomato pasta',
+      ingredients: [{ name: 'pasta', notes: 'chopped' }],
+      steps: ['Boil the pasta.'],
+      nutrition_disclaimer: 'contains parmesan',
+    };
+    expect(recipeTextFields(disclaimerOnly)).toEqual([
+      'pasta',
+      'chopped',
+      'Tomato pasta',
+      'Boil the pasta.',
+    ]);
+    expect(isRecipeSafeForRestrictions(disclaimerOnly, ['Dairy'])).toBe(true);
   });
 
   test('merges allergen lists without empty or duplicate entries', () => {

@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useQueryClient } from '@tanstack/react-query';
 import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 
@@ -7,7 +8,10 @@ import type { MoreStackParamList } from '@/app/navigation/types';
 import { useFavorites } from '@/features/favorites/hooks/useFavorites';
 import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
 import { NutritionStats } from '@/features/suggestions/components/NutritionStats';
-import { RecipeImage } from '@/features/suggestions/components/RecipeImage';
+import { RecipeIllustration } from '@/features/suggestions/components/RecipeIllustration';
+import { useIllustrationQuota } from '@/features/suggestions/hooks/useIllustrationQuota';
+import { useRecipeIllustration } from '@/features/suggestions/hooks/useRecipeIllustration';
+import type { IllustrationPlanTier } from '@/features/suggestions/utils/illustrationQuota';
 import { formatIngredientLine } from '@/features/suggestions/utils/formatIngredientLine';
 import { NUTRITION_DISCLAIMER } from '@/shared/constants/legal';
 import { bg } from '@/shared/i18n/strings';
@@ -23,12 +27,43 @@ import { Skeleton } from '@/shared/ui/Skeleton';
 
 type Props = NativeStackScreenProps<MoreStackParamList, 'Favorites'>;
 
-export function FavoritesScreen(_props: Props) {
+function FavoriteIllustration({
+  recipeId,
+  savedUrl,
+  usageNote,
+  onSaved,
+  onQuotaExceeded,
+}: {
+  recipeId: string;
+  savedUrl?: string;
+  usageNote: string | null;
+  onSaved: (url: string) => void;
+  onQuotaExceeded: (tier: IllustrationPlanTier) => void;
+}) {
+  const illustration = useRecipeIllustration(recipeId, savedUrl, onSaved, onQuotaExceeded);
+  return (
+    <RecipeIllustration
+      url={illustration.url}
+      loading={illustration.loading}
+      error={illustration.error}
+      usageNote={usageNote}
+      disabled={!recipeId}
+      onPress={() => illustration.request('favorite')}
+    />
+  );
+}
+
+export function FavoritesScreen({ navigation }: Props) {
   const { palette } = useAppTheme();
+  const qc = useQueryClient();
   const { favorites, userId, isLoading, removeFavorite } = useFavorites();
+  const pictureQuota = useIllustrationQuota(userId);
   const { startCooking, isDeducting } = useStartCooking();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [cookingId, setCookingId] = useState<string | null>(null);
+  const refreshIllustration = () => {
+    if (userId) void qc.invalidateQueries({ queryKey: ['favorites', userId] });
+  };
 
   return (
     <Screen scroll padded edges={['top', 'left', 'right']}>
@@ -67,8 +102,6 @@ export function FavoritesScreen(_props: Props) {
 
         {favorites.map((recipe) => (
           <Card key={recipe.favoriteId}>
-            <RecipeImage uri={recipe.image_url} />
-
             <View style={styles.header}>
               <AppText variant="subtitle" style={styles.title}>
                 {recipe.title}
@@ -88,6 +121,16 @@ export function FavoritesScreen(_props: Props) {
               ) : null}
               {recipe.servings != null ? <Badge label={`🍽 ${recipe.servings}`} /> : null}
             </View>
+
+            <FavoriteIllustration
+              recipeId={recipe.recipeId}
+              savedUrl={recipe.illustration_url}
+              usageNote={pictureQuota.label}
+              onSaved={refreshIllustration}
+              onQuotaExceeded={(tier) => {
+                if (tier === 'free') navigation.getParent()?.getParent()?.navigate('Paywall' as never);
+              }}
+            />
 
             {recipe.nutrition_per_100g ? (
               <NutritionStats nutrition={recipe.nutrition_per_100g} style={styles.section} />

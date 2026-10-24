@@ -10,6 +10,7 @@ import { useFamilySelectionStore } from '@/features/family/state/familySelection
 import { useProfileAvatarStore } from '@/features/family/state/profileAvatarStore';
 import { useHouseholdProfiles } from '@/features/family/state/useHouseholdProfiles';
 import type { MemberProfileInput, MemberProfileKind } from '@/features/family/types';
+import { CombinedRestrictions } from '@/features/family/components/CombinedRestrictions';
 import { HouseholdProfileForm } from '@/features/family/components/HouseholdProfileForm';
 import { ProfileAvatar } from '@/features/family/components/ProfileAvatar';
 import {
@@ -29,7 +30,7 @@ import { AppText } from '@/shared/ui/AppText';
 import { Card } from '@/shared/ui/Card';
 import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
-import { Screen } from '@/shared/ui/Screen';
+import { Screen, useScreenTopInset } from '@/shared/ui/Screen';
 import { useFloatingTabBarInset } from '@/shared/ui/useFloatingTabBarInset';
 
 type Props = NativeStackScreenProps<FamilyStackParamList, 'FamilyHub'>;
@@ -39,6 +40,7 @@ const kindLabel = (kind: MemberProfileKind) => kind === 'adult_guest' ? bg.famil
 
 export function FamilyScreen({ navigation }: Props) {
   const { palette } = useAppTheme();
+  const topInset = useScreenTopInset();
   const tabInset = useFloatingTabBarInset();
   const { userId } = useAuthSession();
   const profilesQuery = useHouseholdProfiles();
@@ -107,6 +109,10 @@ export function FamilyScreen({ navigation }: Props) {
     setError(null);
     void share.joinShare(normalizedCode).then(() => { setCode(''); void recordFreemiumAction('dinner_share_join'); }).catch((cause: unknown) => {
       const message = errorMessage(cause, bg.family.invalidCode);
+      if (message.includes('join_rate_limited')) {
+        setError(bg.family.joinRateLimited);
+        return;
+      }
       if (isQuotaExceededError(message)) openPaywall(); else setError(message);
     });
   };
@@ -161,10 +167,10 @@ export function FamilyScreen({ navigation }: Props) {
   const codeReady = /^\d{6}$/.test(code);
 
   return (
-    <Screen padded edges={['top', 'left', 'right']}>
+    <Screen padded edges={['left', 'right']}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={[styles.content, { paddingBottom: tabInset }]}
+        contentContainerStyle={[styles.content, { paddingTop: topInset, paddingBottom: tabInset }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -214,7 +220,7 @@ export function FamilyScreen({ navigation }: Props) {
                     <AppText variant="muted">{kindLabel(profile.kind)}{profile.ageYears != null ? ` · ${profile.ageYears}y` : ''}</AppText>
                     {selected ? (
                       <View style={[styles.selectedPill, { backgroundColor: palette.primaryMuted }]}>
-                        <AppText variant="caption" style={{ color: palette.primary }}>{bg.family.selectedProfile}</AppText>
+                        <AppText variant="caption" style={{ color: palette.brassText }}>{bg.family.selectedProfile}</AppText>
                       </View>
                     ) : null}
                     {profile.allergies.length > 0 ? <AppText variant="muted">{bg.family.allergies}: {profile.allergies.join(', ')}</AppText> : null}
@@ -283,28 +289,29 @@ export function FamilyScreen({ navigation }: Props) {
         ) : null}
         {share.activeShareId && (share.isLoadingSummary || !share.summary) ? <Card><AppText variant="muted">{bg.common.loading}</AppText></Card> : null}
         {share.summary ? <Card>
-          <AppText variant="subtitle">{bg.family.activeShareTitle}</AppText><AppText variant="title" style={styles.inviteCode}>{share.summary.share.inviteCode}</AppText><AppText variant="caption">{bg.family.shareCodeHint}</AppText>
+          <AppText variant="subtitle">{bg.family.activeShareTitle}</AppText>
+          {isHost ? <AppText variant="title" style={styles.inviteCode}>{share.summary.share.inviteCode}</AppText> : null}
+          {isHost ? <AppText variant="caption">{bg.family.shareCodeHint}</AppText> : null}
           <AppText variant="subtitle" style={styles.blockGap}>{bg.family.membersTitle}</AppText>
-          {share.summary.members.map((member) => <AppText key={member.userId} variant="muted">{member.email ?? member.userId.slice(0, 8)}{member.userId === share.summary?.share.hostUserId ? ` (${bg.family.hostLabel})` : ''}</AppText>)}
-          <AppText variant="subtitle" style={styles.blockGap}>{bg.family.combinedTitle}</AppText><AppText variant="label">{bg.family.combinedAllergens}</AppText><AppText variant="muted">{share.summary.merged.allergens.join(', ') || bg.family.noneNoted}</AppText><AppText variant="label">{bg.family.combinedDiet}</AppText><AppText variant="muted">{share.summary.merged.dietTags.join(', ') || bg.family.noneNoted}</AppText><AppText variant="label">{bg.family.combinedDislikes}</AppText><AppText variant="muted">{share.summary.merged.dislikes.join(', ') || bg.family.noneNoted}</AppText><AppText variant="label">{bg.family.combinedLikes}</AppText><AppText variant="muted">{share.summary.merged.likes.join(', ') || bg.family.noneNoted}</AppText>
-          {profilesQuery.profiles.length > 0 ? <View style={styles.blockGap}><AppText variant="subtitle">{bg.family.includeProfiles}</AppText>{profilesQuery.profiles.map((profile) => <View key={profile.id} style={styles.toggle}><AppText variant="muted" style={styles.toggleLabel}>{profile.displayName}</AppText><PrimaryButton title={attached.has(profile.id) ? '✓' : '+'} compact variant={attached.has(profile.id) ? 'secondary' : 'ghost'} onPress={() => void (attached.has(profile.id) ? share.detachProfile(share.summary!.share.id, profile.id) : share.attachProfile(share.summary!.share.id, profile.id))} /></View>)}</View> : null}
-          <PrimaryButton title={bg.family.goToSuggestions} onPress={() => navigation.getParent()?.navigate('Suggestions' as never)} style={styles.blockGap} />
-          <PrimaryButton title={bg.family.leaveShare} variant="secondary" disabled={share.isLeavingOrEnding} style={{ borderWidth: 1, borderColor: palette.textMuted, marginTop: spacing.md }} onPress={() => showAppDialog({
-            title: bg.family.leaveConfirmTitle,
-            message: bg.family.leaveConfirmBody,
-            actions: [
-              { label: bg.family.cancel, tone: 'cancel' },
-              { label: bg.family.leaveShare, tone: 'destructive', onPress: () => { setActiveShareId(null); void share.leaveShare(share.summary!.share.id); } },
-            ],
-          })} />
-          {isHost ? <PrimaryButton title={bg.family.endShare} variant="secondary" disabled={share.isLeavingOrEnding} style={{ borderWidth: 1, borderColor: palette.textMuted, marginTop: spacing.md }} onPress={() => showAppDialog({
+          {share.summary.members.map((member) => <AppText key={member.userId} variant="muted">{member.email ?? member.userId.slice(0, 8)} ({member.userId === share.summary?.share.hostUserId ? bg.family.hostLabel : bg.family.guestLabel})</AppText>)}
+          <CombinedRestrictions merged={share.summary.merged} style={styles.blockGap} />
+          {profilesQuery.profiles.length > 0 ? <View style={styles.blockGap}><AppText variant="subtitle">{bg.family.includeProfiles}</AppText>{profilesQuery.profiles.map((profile) => <View key={profile.id} style={styles.toggle}><AppText variant="muted" style={styles.toggleLabel}>{profile.displayName}</AppText><PrimaryButton title={attached.has(profile.id) ? '✓' : '+'} compact variant={attached.has(profile.id) ? 'secondary' : 'ghost'} onPress={() => { setError(null); const shareId = share.summary!.share.id; const action = attached.has(profile.id) ? share.detachProfile(shareId, profile.id) : share.attachProfile(shareId, profile.id); void action.catch((cause: unknown) => setError(errorMessage(cause))); }} /></View>)}</View> : null}
+          {isHost ? <PrimaryButton title={bg.family.goToSuggestions} onPress={() => navigation.getParent()?.navigate('Suggestions' as never)} style={styles.blockGap} /> : null}
+          {isHost ? <PrimaryButton title={bg.family.endShare} variant="secondary" disabled={share.isLeavingOrEnding} style={styles.blockGap} onPress={() => showAppDialog({
             title: bg.family.endConfirmTitle,
             message: bg.family.endConfirmBody,
             actions: [
               { label: bg.family.cancel, tone: 'cancel' },
               { label: bg.family.endShare, tone: 'destructive', onPress: () => { setActiveShareId(null); void share.endShare(share.summary!.share.id); } },
             ],
-          })} /> : null}
+          })} /> : <PrimaryButton title={bg.family.leaveShare} variant="secondary" disabled={share.isLeavingOrEnding} style={styles.blockGap} onPress={() => showAppDialog({
+            title: bg.family.leaveConfirmTitle,
+            message: bg.family.leaveConfirmBody,
+            actions: [
+              { label: bg.family.cancel, tone: 'cancel' },
+              { label: bg.family.leaveShare, tone: 'destructive', onPress: () => { setActiveShareId(null); void share.leaveShare(share.summary!.share.id); } },
+            ],
+          })} />}
         </Card> : null}
       </ScrollView>
     </Screen>

@@ -23,3 +23,8 @@ entrypoint = "./functions/dinner-share/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/delete-account/index.ts"
+
+[functions.recipe-illustration]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/recipe-illustration/index.ts"

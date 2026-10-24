@@ -2,7 +2,11 @@
  * Supabase Edge Function: "Share a dinner" — multi-adult allergy/diet sync.
  *
  * Free tier: 2 create/join actions per calendar month (Europe/Sofia).
- * Premium: unlimited.
+ * The count is a ledger row written inside the create/join RPC, under the
+ * same lock as the quota check. Leave and share delete do not remove it.
+ * Joining the same share again does not add a row. Premium is unlimited.
+ * Every join first commits record_dinner_share_join_attempt: 8 tries in
+ * 15 minutes. A miss is not a ledger row, and Premium does not skip it.
  * A client cannot be granted an open SELECT on dinner_shares filtered by
  * invite_code (RLS is row-level, not query-level, so that would leak every
  * other host's active session). This function uses the service role to:
@@ -10,12 +14,16 @@
  *   - join     an existing session by code (validates status + expiry)
  *   - summary  compute the combined allergy/diet/dislike summary for a session
  *
- * "leave" and "end" do not need this function — they are plain row
- * delete/update statements a client can already perform under RLS
- * (delete own dinner_share_members row / update own dinner_shares.status).
+ * "leave" and "end" do not need this function. A guest deletes the profiles
+ * they attached and then their membership row. The host deletes the
+ * dinner_shares row; members and attached profiles cascade with it.
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
+
+import { dinnerShareQuotaArgs, dinnerShareQuotaResponse } from './dinnerShareQuota.ts';
+import { handleJoin } from './handleJoin.ts';
+import { canReadSummary, inviteCodeForViewer } from './summaryAccess.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -26,7 +34,6 @@ type PlanTier = 'free' | 'premium';
 type Admin = ReturnType<typeof createClient>;
 
 const SHARE_TTL_HOURS = 24;
-const FREE_DINNER_SHARE_MONTHLY = 2;
 
 type MemberProfileRow = {
   id: string;
@@ -129,80 +136,33 @@ async function resolvePlanTier(admin: Admin, userId: string): Promise<PlanTier> 
   return 'premium';
 }
 
-function sofiaOffsetMinutes(date: Date): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Europe/Sofia',
-    timeZoneName: 'shortOffset',
-  }).formatToParts(date);
-  const raw = parts.find((p) => p.type === 'timeZoneName')?.value ?? 'GMT+2';
-  const match = raw.match(/GMT([+-]\d+)(?::(\d+))?/);
-  if (!match) return 120;
-  const hours = parseInt(match[1], 10);
-  const minutes = match[2] ? parseInt(match[2], 10) : 0;
-  return hours * 60 + (hours < 0 ? -minutes : minutes);
-}
-
-function sofiaMonthStart(now: Date): Date {
-  const offsetMin = sofiaOffsetMinutes(now);
-  const sofiaShifted = new Date(now.getTime() + offsetMin * 60_000);
-  const monthStartShifted = Date.UTC(sofiaShifted.getUTCFullYear(), sofiaShifted.getUTCMonth(), 1);
-  return new Date(monthStartShifted - offsetMin * 60_000);
-}
-
-/** Counts host creates + guest joins this calendar month (Europe/Sofia). */
-async function countDinnerShareActions(admin: Admin, userId: string, since: Date): Promise<number> {
-  const sinceIso = since.toISOString();
-
-  const { count: created, error: createError } = await admin
+async function isShareMember(
+  admin: Admin,
+  shareId: string,
+  userId: string,
+): Promise<{ isHost: boolean; isMember: boolean; status: string; expiresAt: string | null } | null> {
+  const { data: share, error: shareError } = await admin
     .from('dinner_shares')
-    .select('*', { count: 'exact', head: true })
-    .eq('host_user_id', userId)
-    .gte('created_at', sinceIso);
-  if (createError) throw createError;
-
-  const { data: guestRows, error: guestError } = await admin
-    .from('dinner_share_members')
-    .select('share_id, dinner_shares!inner(host_user_id)')
-    .eq('user_id', userId)
-    .gte('joined_at', sinceIso);
-  if (guestError) throw guestError;
-
-  const guestJoins = (guestRows ?? []).filter((row) => {
-    const share = row.dinner_shares as { host_user_id?: string } | null;
-    return share?.host_user_id !== userId;
-  }).length;
-
-  return (created ?? 0) + guestJoins;
-}
-
-async function enforceDinnerShareQuota(admin: Admin, userId: string, tier: PlanTier): Promise<void> {
-  if (tier === 'premium') return;
-
-  const monthStart = sofiaMonthStart(new Date());
-  const used = await countDinnerShareActions(admin, userId, monthStart);
-  if (used >= FREE_DINNER_SHARE_MONTHLY) {
-    throw jsonResponse(
-      { error: 'dinner_share_quota_exceeded', tier, monthly: used, limit: FREE_DINNER_SHARE_MONTHLY },
-      429,
-    );
-  }
-}
-
-async function isShareMember(admin: Admin, shareId: string, userId: string): Promise<boolean> {
-  const { data: share } = await admin
-    .from('dinner_shares')
-    .select('host_user_id')
+    .select('host_user_id, status, expires_at')
     .eq('id', shareId)
     .maybeSingle();
-  if (share?.host_user_id === userId) return true;
+  if (shareError) throw shareError;
+  if (!share) return null;
 
-  const { data: member } = await admin
+  const { data: member, error: memberError } = await admin
     .from('dinner_share_members')
     .select('user_id')
     .eq('share_id', shareId)
     .eq('user_id', userId)
     .maybeSingle();
-  return Boolean(member);
+  if (memberError) throw memberError;
+
+  return {
+    isHost: share.host_user_id === userId,
+    isMember: Boolean(member),
+    status: typeof share.status === 'string' ? share.status : '',
+    expiresAt: typeof share.expires_at === 'string' ? share.expires_at : null,
+  };
 }
 
 async function buildSummary(admin: Admin, shareId: string): Promise<ShareSummaryResponse> {
@@ -304,37 +264,33 @@ async function buildSummary(admin: Admin, shareId: string): Promise<ShareSummary
   };
 }
 
-async function handleCreate(admin: Admin, userId: string): Promise<Response> {
+async function handleCreate(admin: Admin, userId: string, tier: PlanTier): Promise<Response> {
   const expiresAt = new Date(Date.now() + SHARE_TTL_HOURS * 60 * 60 * 1000).toISOString();
   const { data: shareId, error } = await admin.rpc('create_dinner_share_atomic', {
     p_host_user_id: userId,
     p_expires_at: expiresAt,
-  });
-  if (error || !shareId) throw error ?? new Error('invite_code_generation_failed');
-  return jsonResponse(await buildSummary(admin, shareId as string));
-}
-
-async function handleJoin(admin: Admin, userId: string, rawCode: string): Promise<Response> {
-  const inviteCode = rawCode.trim().toUpperCase();
-  if (!inviteCode) return jsonResponse({ error: 'invite_code_required' }, 400);
-
-  const { data: shareId, error } = await admin.rpc('join_dinner_share_atomic', {
-    p_guest_user_id: userId,
-    p_invite_code: inviteCode,
+    ...dinnerShareQuotaArgs(tier),
   });
   if (error || !shareId) {
-    const message = error?.message ?? 'invite_not_found';
-    const status = message.includes('not_found') ? 404 : message.includes('expired') || message.includes('ended') ? 410 : 400;
-    return jsonResponse({ error: message }, status);
+    const quota = dinnerShareQuotaResponse(error, tier);
+    if (quota) throw quota;
+    throw error ?? new Error('invite_code_generation_failed');
   }
   return jsonResponse(await buildSummary(admin, shareId as string));
 }
 
 async function handleSummary(admin: Admin, userId: string, shareId: string): Promise<Response> {
   if (!shareId) return jsonResponse({ error: 'share_id_required' }, 400);
-  const member = await isShareMember(admin, shareId, userId);
-  if (!member) return jsonResponse({ error: 'not_a_member' }, 403);
+  const access = await isShareMember(admin, shareId, userId);
+  if (!access || (!access.isHost && !access.isMember)) {
+    return jsonResponse({ error: 'not_a_member' }, 403);
+  }
+  // buildSummary reads emails and allergens, so deny before calling it.
+  if (!canReadSummary({ ...access, now: new Date() })) {
+    return jsonResponse({ error: 'share_ended' }, 410);
+  }
   const summary = await buildSummary(admin, shareId);
+  summary.share.invite_code = inviteCodeForViewer(access.isHost, summary.share.invite_code);
   return jsonResponse(summary);
 }
 
@@ -380,15 +336,13 @@ Deno.serve(async (req) => {
 
     if (action === 'create') {
       const tier = await resolvePlanTier(admin, userId);
-      await enforceDinnerShareQuota(admin, userId, tier);
-      return await handleCreate(admin, userId);
+      return await handleCreate(admin, userId, tier);
     }
 
     if (action === 'join') {
       const tier = await resolvePlanTier(admin, userId);
-      await enforceDinnerShareQuota(admin, userId, tier);
       const inviteCode = typeof body.invite_code === 'string' ? body.invite_code : '';
-      return await handleJoin(admin, userId, inviteCode);
+      return await handleJoin(admin, userId, tier, inviteCode, buildSummary);
     }
 
     if (action === 'summary') {

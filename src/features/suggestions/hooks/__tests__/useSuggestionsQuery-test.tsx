@@ -151,6 +151,24 @@ describe('useGenerateSuggestion', () => {
     });
   });
 
+  test('recognizes GENERATION_IN_PROGRESS as an error code', async () => {
+    supabaseAuth.getSession.mockResolvedValue({
+      data: { session: { access_token: 'test-token' } },
+      error: null,
+    });
+    functionsInvoke.mockResolvedValueOnce({
+      data: { error: 'generation is still running', code: 'GENERATION_IN_PROGRESS' },
+      error: null,
+    });
+    const { result } = await renderHook(() => useGenerateSuggestion(), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ ingredients: ['eggs'], pantryMode: 'pantry_only' })).rejects.toThrow(
+        'GENERATION_IN_PROGRESS',
+      );
+    });
+  });
+
   test('reads a quota code when the function response is not a Response instance', async () => {
     supabaseAuth.getSession.mockResolvedValue({
       data: { session: { access_token: 'test-token' } },

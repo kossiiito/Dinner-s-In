@@ -8,6 +8,7 @@ export const PLAN_LIMITS = {
     familyProfiles: 1,
     familyFilteredMonthly: 15,
     dinnerShareMonthly: 2,
+    illustrationMonthly: 4,
   },
   premium: {
     aiDaily: 40,
@@ -16,5 +17,6 @@ export const PLAN_LIMITS = {
     familyProfiles: null as null, // unlimited
     familyFilteredMonthly: null as null,
     dinnerShareMonthly: null as null,
+    illustrationMonthly: 30,
   },
 } as const;

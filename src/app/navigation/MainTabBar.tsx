@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BottomTabBarHeightCallbackContext, type BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { BlurView } from 'expo-blur';
 import React, { useContext, useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, UIManager, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -23,13 +23,12 @@ const TAB_ICONS: Record<keyof MainTabParamList, { active: TabIconName; inactive:
 
 const PILL = 'rgba(200, 90, 50, 0.16)';
 const PILL_INSET = spacing.xs;
-const LIGHT_GLASS = 'rgba(255, 255, 255, 0.9)';
+const LIGHT_GLASS = 'rgba(255, 255, 255, 0.12)';
 const LIGHT_SOLID = '#FFFFFF';
-const NAVY_GLASS = 'rgba(15, 23, 42, 0.72)';
-const NAVY_SOLID = 'rgba(15, 23, 42, 0.94)';
-
-// expo-blur 15 supports Dimezis on Android, but an older dev client may lack the view.
-const hasNativeBlurView = Boolean(UIManager.getViewManagerConfig('ExpoBlurView'));
+const LIGHT_EDGE = 'rgba(255, 255, 255, 0.72)';
+const NAVY_GLASS = 'rgba(15, 23, 42, 0.2)';
+const NAVY_SOLID = '#0F172A';
+const DARK_EDGE = 'rgba(255, 255, 255, 0.14)';
 
 function isTabName(name: string): name is keyof MainTabParamList {
   return name in TAB_ICONS;
@@ -49,13 +48,12 @@ export function MainTabBar({ state, descriptors, navigation }: BottomTabBarProps
   const isDark = scheme === 'dark';
   const activeColor = isDark ? '#E8A47D' : palette.primary;
   const inactiveColor = isDark ? '#A9C0CE' : palette.textMuted;
-  const glass = hasNativeBlurView
-    ? isDark
-      ? NAVY_GLASS
-      : LIGHT_GLASS
-    : isDark
-      ? NAVY_SOLID
-      : LIGHT_SOLID;
+  const isGlass = Platform.OS === 'ios';
+  const solidColor = isDark ? NAVY_SOLID : LIGHT_SOLID;
+  const solidElevation = isDark ? 8 : 3;
+  const glass = isDark ? NAVY_GLASS : LIGHT_GLASS;
+  const blurIntensity = isDark ? 72 : 56;
+  const edgeColor = isDark ? DARK_EDGE : LIGHT_EDGE;
   const [rowWidth, setRowWidth] = useState(0);
   const offset = useSharedValue(0);
   const tabCount = state.routes.length;
@@ -78,32 +76,38 @@ export function MainTabBar({ state, descriptors, navigation }: BottomTabBarProps
     transform: [{ translateX: offset.value }],
   }));
 
-  const islandColor = isDark ? '#0F172A' : '#FFFFFF';
-
   return (
     <View pointerEvents="box-none" style={[styles.overlay, { bottom: bottomOffset }]}>
       <View
         style={[
           styles.shadow,
           {
-            backgroundColor: islandColor,
+            backgroundColor: isGlass ? 'transparent' : solidColor,
             shadowOpacity: isDark ? 0.4 : 0.08,
             shadowRadius: isDark ? 16 : 12,
             shadowOffset: { width: 0, height: isDark ? 8 : 4 },
-            elevation: isDark ? 8 : 3,
+            elevation: isGlass ? 0 : solidElevation,
           },
         ]}
       >
-        <View style={[styles.island, { backgroundColor: islandColor }]}>
-          {hasNativeBlurView ? (
+        <View
+          style={[
+            styles.island,
+            {
+              backgroundColor: isGlass ? 'transparent' : solidColor,
+              borderWidth: isGlass ? 1 : 0,
+              borderColor: edgeColor,
+            },
+          ]}
+        >
+          {isGlass ? (
             <BlurView
-              intensity={32}
+              intensity={blurIntensity}
               tint={isDark ? 'dark' : 'light'}
-              experimentalBlurMethod={Platform.OS === 'android' ? 'dimezisBlurView' : undefined}
               style={StyleSheet.absoluteFill}
             />
           ) : null}
-          <View pointerEvents="none" style={[styles.tint, { backgroundColor: glass }]} />
+          {isGlass ? <View pointerEvents="none" style={[styles.tint, { backgroundColor: glass }]} /> : null}
           <View
             style={styles.row}
             onLayout={(event) => setRowWidth(event.nativeEvent.layout.width)}

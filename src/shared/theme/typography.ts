@@ -1,7 +1,8 @@
 export const typography = {
-  title: { fontSize: 26, fontWeight: '700' as const, lineHeight: 32 },
-  hero: { fontSize: 26, fontWeight: '700' as const, lineHeight: 34 },
-  subtitle: { fontSize: 18, fontWeight: '600' as const, lineHeight: 24 },
+  // Lora's typo metrics at 26px need 33.28px. A 32px line box clips descenders on Android.
+  title: { fontSize: 26, fontFamily: 'Lora_600SemiBold', lineHeight: 34 },
+  hero: { fontSize: 26, fontFamily: 'Lora_600SemiBold', lineHeight: 34 },
+  subtitle: { fontSize: 18, fontFamily: 'Lora_600SemiBold', lineHeight: 24 },
   body: { fontSize: 16, fontWeight: '400' as const, lineHeight: 22 },
   button: { fontSize: 16, fontWeight: '600' as const, lineHeight: 22 },
   input: { fontSize: 16, fontWeight: '400' as const, lineHeight: 22 },

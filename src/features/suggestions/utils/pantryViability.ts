@@ -49,36 +49,172 @@ function isVegetablePepper(name: string): boolean {
   return name === 'peppers' || /\b(bell|sweet|red|green|yellow|orange)\s+peppers?\b/.test(name);
 }
 
+const PHRASE_DESCRIPTORS = ['freshly ground', 'extra virgin'] as const;
+
+const WORD_DESCRIPTORS = new Set([
+  'ground',
+  'fresh',
+  'dried',
+  'whole',
+  'crushed',
+  'black',
+  'white',
+  'pure',
+  'dijon',
+  'hot',
+  'red',
+]);
+
+const OIL_TYPES = [
+  'oil',
+  'olive oil',
+  'vegetable oil',
+  'canola oil',
+  'sesame oil',
+  'coconut oil',
+  'avocado oil',
+  'cooking oil',
+  'sunflower oil',
+  'peanut oil',
+] as const;
+
+const POWDER_AND_FLAKE_SPICES = [
+  'chili powder',
+  'chilli powder',
+  'onion powder',
+  'garlic powder',
+  'ginger powder',
+  'chili flakes',
+  'chili flake',
+  'chilli flakes',
+  'chilli flake',
+  'pepper flakes',
+  'pepper flake',
+  'onion flakes',
+  'onion flake',
+  'garlic flakes',
+  'garlic flake',
+  'ginger flakes',
+  'ginger flake',
+] as const;
+
+const DRY_SPICES = [
+  'cumin',
+  'paprika',
+  'smoked paprika',
+  'oregano',
+  'basil',
+  'thyme',
+  'rosemary',
+  'cinnamon',
+  'turmeric',
+  'nutmeg',
+  'cayenne',
+  'cayenne pepper',
+  'vanilla',
+  'vanilla extract',
+  'seasoning',
+  'seasonings',
+  'italian seasoning',
+  'spice',
+  'spices',
+  'bay leaf',
+  'bay leaves',
+  'peppercorn',
+  'peppercorns',
+] as const;
+
+const LIQUID_BASES = [
+  'chicken',
+  'beef',
+  'pork',
+  'fish',
+  'salmon',
+  'tuna',
+  'cod',
+  'turkey',
+  'vegetable',
+  'bone',
+] as const;
+const LIQUID_KINDS = ['stock', 'stocks', 'broth', 'bouillon'] as const;
+
+const STAPLE_PHRASES = new Set<string>([
+  'water',
+  'waters',
+  'salt',
+  'salts',
+  'sea salt',
+  'kosher salt',
+  'table salt',
+  'vinegar',
+  'vinegars',
+  'rice vinegar',
+  'rice wine vinegar',
+  'wine vinegar',
+  'apple cider vinegar',
+  'balsamic vinegar',
+  'cider vinegar',
+  'malt vinegar',
+  'sherry vinegar',
+  'distilled vinegar',
+  'pepper',
+  'black pepper',
+  'white pepper',
+  'sugar',
+  'sugars',
+  'brown sugar',
+  'granulated sugar',
+  'powdered sugar',
+  'honey',
+  'broth',
+  'stock',
+  'stocks',
+  'bouillon',
+  'sauce',
+  'sauces',
+  'soy sauce',
+  'soya sauce',
+  'fish sauce',
+  'worcestershire sauce',
+  'ketchup',
+  'mustard',
+  'mayo',
+  'mayonnaise',
+  ...OIL_TYPES,
+  ...POWDER_AND_FLAKE_SPICES,
+  ...DRY_SPICES,
+  ...LIQUID_BASES.flatMap((base) => LIQUID_KINDS.map((kind) => `${base} ${kind}`)),
+]);
+
+/** Remove modifiers that are not the food. The last word stays, because it names the ingredient. */
+function withoutNeutralDescriptors(name: string): string {
+  let text = name;
+  for (const descriptor of PHRASE_DESCRIPTORS) {
+    text = text.replace(new RegExp(`\\b${descriptor}\\b`, 'g'), ' ');
+  }
+  const tokens = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  const last = tokens[tokens.length - 1];
+  if (!last) return '';
+  const head = tokens.slice(0, -1).filter((token) => !WORD_DESCRIPTORS.has(token));
+  return [...head, last].join(' ');
+}
+
+function isFlakePhrase(core: string): boolean {
+  return (
+    core === 'pepper flakes' ||
+    core === 'pepper flake' ||
+    core === 'chili flakes' ||
+    core === 'chili flake' ||
+    core === 'chilli flakes' ||
+    core === 'chilli flake'
+  );
+}
+
 /** Oils, salt, dried spices, sauces, and other items that cannot be a meal. */
 function isStaple(name: string): boolean {
-  if (/\b(pepper|chili|chilli)\s+flakes?\b/.test(name)) return true;
-  if (isVegetablePepper(name)) return false;
-  if (
-    name === 'pepper' ||
-    name === 'black pepper' ||
-    name === 'white pepper' ||
-    name === 'ground pepper'
-  ) {
-    return true;
-  }
-  return (
-    /\b(olive|vegetable|canola|sesame|coconut|avocado|cooking|sunflower|peanut)\s+oil\b/.test(name) ||
-    /\boil\b/.test(name) ||
-    /\bsalts?\b/.test(name) ||
-    /\bpeppercorns?\b/.test(name) ||
-    /\bwaters?\b/.test(name) ||
-    /\bvinegars?\b/.test(name) ||
-    /\bsugars?\b/.test(name) ||
-    /\bhoney\b/.test(name) ||
-    /\b(broth|stocks?|bouillon)\b/.test(name) ||
-    /\bsauces?\b/.test(name) ||
-    /\b(ketchup|mustard|mayo|mayonnaise)\b/.test(name) ||
-    /\b(chili|chilli|onion|garlic|ginger)\s+(powder|flakes?)\b/.test(name) ||
-    /\b(cumin|paprika|oregano|basil|thyme|rosemary|cinnamon|turmeric|nutmeg|cayenne|vanilla|seasonings?|spices?)\b/.test(
-      name,
-    ) ||
-    /\bbay\s+lea(?:f|ves)\b/.test(name)
-  );
+  const core = withoutNeutralDescriptors(name);
+  if (isVegetablePepper(name)) return isFlakePhrase(core);
+  return STAPLE_PHRASES.has(name) || STAPLE_PHRASES.has(core);
 }
 
 /** Flavor bases. Alone, or only with each other, they are not a meal. */

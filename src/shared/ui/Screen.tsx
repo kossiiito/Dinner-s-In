@@ -17,16 +17,21 @@ type Props = {
 // clearance. iOS already includes that room under the notch or Dynamic Island.
 const EXTRA_TOP_INSET = Platform.OS === 'ios' ? 0 : spacing.xxxl;
 
+export function useScreenTopInset(): number {
+  const insets = useSafeAreaInsets();
+  return insets.top + EXTRA_TOP_INSET;
+}
+
 export function Screen({ children, scroll, padded = false, edges = ['left', 'right'] }: Props) {
   const { palette } = useAppTheme();
-  const insets = useSafeAreaInsets();
+  const screenTopInset = useScreenTopInset();
   const tabInset = useFloatingTabBarInset();
   const bg = { backgroundColor: palette.background };
   const pad = padded ? styles.padded : undefined;
 
   const hasTop = edges.includes('top');
   const safeAreaEdges = hasTop ? edges.filter((edge) => edge !== 'top') : edges;
-  const topInset = hasTop ? { paddingTop: insets.top + EXTRA_TOP_INSET } : undefined;
+  const topInset = hasTop ? { paddingTop: screenTopInset } : undefined;
 
   if (scroll) {
     return (

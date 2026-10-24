@@ -47,7 +47,7 @@ export function Card({ children, onPress, style, elevated = true }: Props) {
 const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     padding: spacing.lg,
   },
 });

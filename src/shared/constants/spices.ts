@@ -22,7 +22,24 @@ export const SPICE_RACK_CATALOG: readonly SpiceCatalogItem[] = [
   { id: 'garlic_powder', label: 'Garlic powder', category: 'spice', aliases: ['garlic powder'], allergens: [], common: true },
   { id: 'onion_powder', label: 'Onion powder', category: 'spice', aliases: ['onion powder'], allergens: [], common: true },
   { id: 'cumin', label: 'Cumin', category: 'spice', aliases: ['cumin', 'ground cumin'], allergens: [], common: true },
-  { id: 'chili_flakes', label: 'Chili flakes', category: 'spice', aliases: ['chili flakes', 'chilli flakes', 'red pepper flakes', 'crushed red pepper'], allergens: [], common: true },
+  {
+    id: 'chili_flakes',
+    label: 'Chili flakes',
+    category: 'spice',
+    aliases: [
+      'chili flakes',
+      'chilli flakes',
+      'red pepper flakes',
+      'crushed red pepper',
+      'pepper flakes',
+      'red chili flakes',
+      'red chilli flakes',
+      'hot pepper flakes',
+      'chile flakes',
+    ],
+    allergens: [],
+    common: true,
+  },
   { id: 'cinnamon', label: 'Cinnamon', category: 'spice', aliases: ['cinnamon', 'ground cinnamon'], allergens: [], common: true },
   { id: 'chili_powder', label: 'Chili powder', category: 'spice', aliases: ['chili powder', 'chilli powder'], allergens: [] },
   { id: 'cayenne', label: 'Cayenne', category: 'spice', aliases: ['cayenne', 'cayenne pepper'], allergens: [] },
@@ -95,15 +112,20 @@ function normalizeIngredientName(value: string): string {
     .trim();
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Drop only these neutral descriptors. The remaining name must equal an alias. */
+function withoutNeutralDescriptors(name: string): string {
+  return name
+    .replace(/\bfreshly ground\b/g, ' ')
+    .replace(/\bextra virgin\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function containsPhrase(name: string, phrase: string): boolean {
-  const normalized = normalizeIngredientName(name);
+  const normalized = withoutNeutralDescriptors(normalizeIngredientName(name));
   const target = normalizeIngredientName(phrase);
   if (!normalized || !target) return false;
-  return new RegExp(`(?:^|\\s)${escapeRegExp(target)}(?:\\s|$)`).test(normalized);
+  return normalized === target;
 }
 
 function isVegetablePepper(name: string): boolean {
@@ -133,19 +155,30 @@ function matchesCookingOil(name: string): boolean {
 }
 
 function matchesBaseline(name: string): boolean {
-  if (matchesBlackPepper(name) || matchesCookingOil(name)) return true;
+  const core = withoutNeutralDescriptors(name);
+  if (!core) return false;
+  if (matchesBlackPepper(core) || matchesCookingOil(core)) return true;
   return BASELINE_STAPLES.some((staple) => {
     if (staple.id === 'black_pepper' || staple.id === 'cooking_oil') return false;
-    return matchesAlias(name, staple.aliases);
+    return matchesAlias(core, staple.aliases);
   });
 }
 
 function matchesSelectedSpice(name: string, selectedIds: readonly string[]): boolean {
+  const core = withoutNeutralDescriptors(name);
+  if (!core) return false;
   const selected = new Set(selectedIds);
   return SPICE_RACK_CATALOG.some((item) => {
     if (!selected.has(item.id)) return false;
-    return matchesAlias(name, [item.label, ...item.aliases]);
+    return matchesAlias(core, [item.label, ...item.aliases]);
   });
+}
+
+/** Water, salt, black pepper, and cooking oil. Owned spices are a separate check. */
+export function isBaselineStaple(name: string): boolean {
+  const normalized = normalizeIngredientName(name);
+  if (!normalized) return false;
+  return matchesBaseline(normalized);
 }
 
 /** True for baseline staples and for spices the user marked as always at hand. */

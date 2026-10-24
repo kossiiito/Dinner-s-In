@@ -6,6 +6,13 @@ export type SubscriptionDisplayPrices = {
   monthly: string;
   yearly: string;
   yearlySavingsLabel: string;
+  /**
+   * Present only for a one-month store introductory offer the user can buy now.
+   * `priceString` is null when that month is free.
+   */
+  monthlyIntro?: {
+    priceString: string | null;
+  };
 };
 
 /** EEA + EU member states — show EUR fallback when store prices are unavailable. */
@@ -96,6 +103,30 @@ export type StoreProductPrice = {
   currencyCode?: string;
 };
 
+export type StoreIntroPrice = {
+  price: number;
+  priceString: string;
+  periodUnit: string;
+  periodNumberOfUnits: number;
+  cycles: number;
+};
+
+/**
+ * Paywall copy says "first month", so only a single monthly intro phase is shown.
+ * A longer trial or a multi-month discount stays off the card.
+ */
+function singleMonthIntro(
+  intro: StoreIntroPrice | null | undefined,
+): SubscriptionDisplayPrices['monthlyIntro'] {
+  if (!intro) return undefined;
+  const oneMonth =
+    intro.periodUnit === 'MONTH' && intro.periodNumberOfUnits === 1 && intro.cycles === 1;
+  if (!oneMonth) return undefined;
+  if (intro.price <= 0) return { priceString: null };
+  if (!intro.priceString) return undefined;
+  return { priceString: intro.priceString };
+}
+
 function normalizeStoreCurrency(currencyCode: string | undefined): DisplayCurrency {
   return currencyCode?.toUpperCase() === 'EUR' ? 'EUR' : 'USD';
 }
@@ -120,6 +151,7 @@ function isLegacyYearlyPrice(amount: number, currencyCode: string | undefined): 
 export function resolveSubscriptionDisplayPrices(
   monthly?: StoreProductPrice | null,
   yearly?: StoreProductPrice | null,
+  intro?: StoreIntroPrice | null,
 ): SubscriptionDisplayPrices {
   const fallback = getFallbackSubscriptionPrices();
   if (!monthly?.priceString || !yearly?.priceString) return fallback;
@@ -131,9 +163,11 @@ export function resolveSubscriptionDisplayPrices(
     return fallback;
   }
 
+  const monthlyIntro = singleMonthIntro(intro);
   return {
     monthly: monthly.priceString,
     yearly: yearly.priceString,
     yearlySavingsLabel: SUBSCRIPTION_PRICES.yearlySavingsLabel,
+    ...(monthlyIntro ? { monthlyIntro } : {}),
   };
 }

@@ -21,6 +21,7 @@ type PreviewProps = {
   message: string;
   stepIndex: number;
   reduceMotion: boolean;
+  progress?: SharedValue<number>;
 };
 
 type ButtonProps = {
@@ -33,7 +34,7 @@ type ButtonProps = {
   style?: ViewStyle;
 };
 
-export function RecipeGenerationPreview({ message, stepIndex, reduceMotion }: PreviewProps) {
+export function RecipeGenerationPreview({ message, stepIndex, reduceMotion, progress }: PreviewProps) {
   return (
     <Card style={styles.card}>
       <Skeleton height={24} style={{ marginBottom: spacing.sm }} />
@@ -41,8 +42,26 @@ export function RecipeGenerationPreview({ message, stepIndex, reduceMotion }: Pr
       <Skeleton height={16} style={{ marginTop: spacing.sm }} />
       <Skeleton height={16} width="80%" style={{ marginTop: spacing.sm }} />
       <StepLabel message={message} stepIndex={stepIndex} reduceMotion={reduceMotion} />
+      {progress ? <CardProgress progress={progress} /> : null}
       {reduceMotion ? null : <Shimmer />}
     </Card>
+  );
+}
+
+function CardProgress({ progress }: { progress: SharedValue<number> }) {
+  const { palette } = useAppTheme();
+  const fillStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: Math.min(1, Math.max(0, progress.value)) }],
+  }));
+
+  return (
+    <View
+      style={[styles.cardTrack, { backgroundColor: palette.border }]}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+    >
+      <Animated.View style={[styles.cardFill, { backgroundColor: palette.primary }, fillStyle]} />
+    </View>
   );
 }
 
@@ -159,6 +178,17 @@ function Shimmer() {
 const styles = StyleSheet.create({
   card: { overflow: 'hidden' },
   step: { marginTop: spacing.md },
+  cardTrack: {
+    marginTop: spacing.md,
+    height: 3,
+    borderRadius: radius.pill,
+    overflow: 'hidden',
+  },
+  cardFill: {
+    height: '100%',
+    width: '100%',
+    transformOrigin: 'left center',
+  },
   shimmer: {
     position: 'absolute',
     top: 0,

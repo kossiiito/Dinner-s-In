@@ -1,6 +1,12 @@
 import { assertEquals } from 'jsr:@std/assert@1';
 
-import { filterSafePantry, mergeStoredRestrictions, pantrySafetyPrompt, parsePantryIngredients } from './safePantry.ts';
+import {
+  boundedRequestStrings,
+  filterSafePantry,
+  mergeStoredRestrictions,
+  pantrySafetyPrompt,
+  parsePantryIngredients,
+} from './safePantry.ts';
 
 Deno.test('dairy removes milk and a dairy-category item', () => {
   const result = filterSafePantry(
@@ -57,6 +63,32 @@ Deno.test('parsePantryIngredients accepts names and categorized objects', () => 
     { name: 'Eggs' },
     { name: 'Feta', category: 'dairy' },
   ]);
+});
+
+Deno.test('parsePantryIngredients rejects 201 items and a 100-character name', () => {
+  const items = Array.from({ length: 201 }, (_, index) => `item ${index}`);
+  assertEquals(parsePantryIngredients(items), null);
+  assertEquals(parsePantryIngredients(items.slice(0, 200))?.length, 200);
+  const longName = 'n'.repeat(100);
+  assertEquals(parsePantryIngredients([longName]), null);
+  assertEquals(parsePantryIngredients(['Rice', longName]), null);
+  assertEquals(parsePantryIngredients(['n'.repeat(80)]), [{ name: 'n'.repeat(80) }]);
+  assertEquals(
+    parsePantryIngredients([{ name: 'Rice', aliases: ['a', 'b', 'c', 'd', 'e', 'f'] }]),
+    null,
+  );
+  assertEquals(parsePantryIngredients([{ name: 'Rice', aliases: ['a'.repeat(41)] }]), null);
+  assertEquals(parsePantryIngredients([{ name: 'Rice', aliases: ['a'.repeat(40)] }]), [
+    { name: 'Rice', aliases: ['a'.repeat(40)] },
+  ]);
+});
+
+Deno.test('boundedRequestStrings rejects 41 strings or a 41-character string', () => {
+  const forty = Array.from({ length: 40 }, (_, index) => `a${index}`);
+  assertEquals(boundedRequestStrings(forty)?.length, 40);
+  assertEquals(boundedRequestStrings([...forty, 'extra']), null);
+  assertEquals(boundedRequestStrings(['a'.repeat(41)]), null);
+  assertEquals(boundedRequestStrings(['a'.repeat(40)]), ['a'.repeat(40)]);
 });
 
 const DAIRY_FOODS = [

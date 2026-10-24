@@ -276,16 +276,15 @@ export function FamilyProfilesScreen({ navigation }: Props) {
               ) : null}
               {profile.notes ? <AppText variant="caption">{profile.notes}</AppText> : null}
 
-              <Pressable
+              <PrimaryButton
+                title={bg.family.profileActions}
+                variant="secondary"
+                iconName="ellipsis-horizontal"
                 onPress={() => openProfileActions(profile)}
-                style={styles.actionsButton}
-                accessibilityRole="button"
                 accessibilityLabel={`${bg.family.profileActions}: ${profile.displayName}`}
                 accessibilityHint="Opens edit and delete actions"
-              >
-                <Ionicons name="ellipsis-horizontal" size={20} color={palette.text} />
-                <AppText variant="label">{bg.family.profileActions}</AppText>
-              </Pressable>
+                style={styles.actionsButton}
+              />
             </Card>
           );
         })}
@@ -298,5 +297,5 @@ const styles = StyleSheet.create({
   content: { marginTop: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl },
   profileHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
   badgeRow: { flexDirection: 'row', gap: spacing.xs, marginTop: spacing.xs, flexWrap: 'wrap' },
-  actionsButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.md, minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(201, 98, 64, 0.35)' },
+  actionsButton: { marginTop: spacing.md },
 });

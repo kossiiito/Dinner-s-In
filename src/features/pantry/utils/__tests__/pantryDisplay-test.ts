@@ -34,15 +34,15 @@ describe('adjustPantryQuantity', () => {
 
 describe('formatPantryExpiry', () => {
   test('labels overdue, today, soon, and later dates', () => {
-    expect(formatPantryExpiry(atNoon(22), now)).toEqual({ tone: 'danger', label: 'Expired' });
-    expect(formatPantryExpiry(atNoon(23), now)).toEqual({ tone: 'danger', label: 'Expires today' });
+    expect(formatPantryExpiry(atNoon(22), now)).toEqual({ tone: 'danger', label: 'Check freshness' });
+    expect(formatPantryExpiry(atNoon(23), now)).toEqual({ tone: 'danger', label: 'Use first' });
     expect(formatPantryExpiry(atNoon(25), now)).toEqual({ tone: 'soon', label: 'Expires in 2d' });
     expect(formatPantryExpiry(atNoon(23 + 10), now)?.tone).toBe('neutral');
     expect(formatPantryExpiry(atNoon(23 + 10), now)?.label).toBe('Exp: Aug 2');
   });
 
   test('reads a date-only value on the local calendar', () => {
-    expect(formatPantryExpiry('2026-07-23', now)?.label).toBe('Expires today');
+    expect(formatPantryExpiry('2026-07-23', now)?.label).toBe('Use first');
   });
 });
 

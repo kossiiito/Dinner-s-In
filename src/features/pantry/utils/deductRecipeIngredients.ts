@@ -1,5 +1,6 @@
 import type { PantryItem } from '@/features/pantry/state/pantryStore';
 import type { RecipeIngredient } from '@/features/suggestions/hooks/useSuggestionsQuery';
+import { isBaselineStaple } from '@/shared/constants/spices';
 
 export type PlannedDeduction =
   | { pantryItemId: string; action: 'remove'; name: string }
@@ -14,14 +15,33 @@ function normalizeName(name: string): string {
   return name.trim().toLowerCase();
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Whole word, with an optional English plural (s/es) on the needle.
+ * Unicode letter/number bounds: `\b` does not treat Cyrillic as a word edge.
+ */
+function matchesWholeWord(haystack: string, needle: string): boolean {
+  if (!needle || !haystack) return false;
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{N}])${escapeRegExp(needle)}(?:es|s)?(?![\\p{L}\\p{N}])`,
+    'u',
+  );
+  return pattern.test(haystack);
+}
+
 function findPantryMatch(items: PantryItem[], ingredientName: string): PantryItem | undefined {
   const target = normalizeName(ingredientName);
+  if (!target) return undefined;
+
   const exact = items.find((item) => normalizeName(item.name) === target);
   if (exact) return exact;
 
   return items.find((item) => {
     const pantryName = normalizeName(item.name);
-    return pantryName.includes(target) || target.includes(pantryName);
+    return matchesWholeWord(pantryName, target) || matchesWholeWord(target, pantryName);
   });
 }
 
@@ -55,6 +75,8 @@ export function planRecipeDeductions(
   const consumedIds = new Set<string>();
 
   for (const ingredient of ingredients) {
+    if (isBaselineStaple(ingredient.name)) continue;
+
     const match = findPantryMatch(
       pantryItems.filter((item) => !consumedIds.has(item.id)),
       ingredient.name,

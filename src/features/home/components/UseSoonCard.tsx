@@ -28,7 +28,8 @@ function daysUntil(isoDate: string): number {
 
 function formatExpiryLabel(isoDate: string): string {
   const days = daysUntil(isoDate);
-  if (days <= 0) return bg.home.useSoonToday;
+  if (days < 0) return bg.home.useSoonCheck;
+  if (days === 0) return bg.home.useSoonFirst;
   if (days === 1) return bg.home.useSoonTomorrow;
   return bg.home.useSoonDays.replace('{days}', String(days));
 }
@@ -122,7 +123,6 @@ const styles = StyleSheet.create({
   },
   title: {
     ...typography.subtitle,
-    fontWeight: '700',
     flex: 1,
   },
   countBadge: {

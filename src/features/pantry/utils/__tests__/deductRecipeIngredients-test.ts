@@ -56,11 +56,11 @@ describe('planRecipeDeductions', () => {
 
   test('removes an item that has no stored quantity', () => {
     const plan = planRecipeDeductions(
-      [pantryItem({ id: 'salt', name: 'Salt' })],
-      [ingredient('Salt', 1, 'tsp')],
+      [pantryItem({ id: 'butter', name: 'Butter' })],
+      [ingredient('Butter', 1, 'tsp')],
     );
 
-    expect(plan.actions).toEqual([{ pantryItemId: 'salt', action: 'remove', name: 'Salt' }]);
+    expect(plan.actions).toEqual([{ pantryItemId: 'butter', action: 'remove', name: 'Butter' }]);
   });
 
   test('matches a longer pantry name and skips unknown ingredients', () => {
@@ -104,6 +104,77 @@ describe('planRecipeDeductions', () => {
     expect(plan.actions).toEqual([
       { pantryItemId: 'eggs', action: 'update', name: 'Eggs', newQuantity: 4 },
     ]);
+    expect(plan.skipped).toEqual([]);
+  });
+
+  test('does not match egg inside eggplant', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'plant', name: 'Eggplant', quantity: 1, unit: 'pcs' })],
+      [ingredient('Egg', 2, 'pcs')],
+    );
+
+    expect(plan.actions).toEqual([]);
+    expect(plan.skipped).toEqual(['Egg']);
+  });
+
+  test('skips water even when a similar pantry name exists', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'melon', name: 'Watermelon', quantity: 1, unit: 'pcs' })],
+      [ingredient('Water', 250, 'ml')],
+    );
+
+    expect(plan.actions).toEqual([]);
+    expect(plan.skipped).toEqual([]);
+  });
+
+  test('matches a plural pantry item to a singular ingredient', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'eggs', name: 'Eggs', quantity: 6, unit: 'pcs' })],
+      [ingredient('Egg', 2, 'pcs')],
+    );
+
+    expect(plan.actions).toEqual([
+      { pantryItemId: 'eggs', action: 'update', name: 'Eggs', newQuantity: 4 },
+    ]);
+  });
+
+  test('matches chicken and chicken breast in both directions', () => {
+    const shorter = planRecipeDeductions(
+      [pantryItem({ id: 'chicken', name: 'Chicken', quantity: 500, unit: 'g' })],
+      [ingredient('Chicken breast', 300, 'g')],
+    );
+    expect(shorter.actions).toEqual([
+      { pantryItemId: 'chicken', action: 'update', name: 'Chicken', newQuantity: 200 },
+    ]);
+
+    const longer = planRecipeDeductions(
+      [pantryItem({ id: 'breast', name: 'Chicken breast', quantity: 500, unit: 'g' })],
+      [ingredient('Chicken', 300, 'g')],
+    );
+    expect(longer.actions).toEqual([
+      { pantryItemId: 'breast', action: 'update', name: 'Chicken breast', newQuantity: 200 },
+    ]);
+  });
+
+  test('matches a cyrillic word inside a longer pantry name', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'file', name: 'Пилешко филе', quantity: 400, unit: 'g' })],
+      [ingredient('пилешко', 200, 'g')],
+    );
+
+    expect(plan.actions).toEqual([
+      { pantryItemId: 'file', action: 'update', name: 'Пилешко филе', newQuantity: 200 },
+    ]);
+    expect(plan.skipped).toEqual([]);
+  });
+
+  test('does not deduct salt', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'salt', name: 'Salt', quantity: 20, unit: 'g' })],
+      [ingredient('Salt', 5, 'g')],
+    );
+
+    expect(plan.actions).toEqual([]);
     expect(plan.skipped).toEqual([]);
   });
 });

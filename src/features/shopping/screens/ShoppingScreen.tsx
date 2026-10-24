@@ -223,7 +223,12 @@ function ShoppingListRow({
       >
         {item.name}
       </AppText>
-      <Pressable onPress={onRemove} hitSlop={12}>
+      <Pressable
+        onPress={onRemove}
+        accessibilityRole="button"
+        accessibilityLabel={`${bg.shopping.remove} ${item.name}`}
+        style={styles.removeButton}
+      >
         <Ionicons name="close" size={18} color={palette.danger} />
       </Pressable>
     </Pressable>
@@ -261,8 +266,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     padding: spacing.md,
-    borderRadius: radius.xl,
+    borderRadius: radius.lg,
     borderWidth: 1,
+  },
+  removeButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   itemIcon: {
     width: 44,

@@ -13,14 +13,24 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 import { classifyNonCookingBeverage } from './nonCookingBeverages.ts';
+import { base64TooLarge, readCappedBytes, readerFromRequest } from './receiptBody.ts';
+import { parseReceiptModelContent } from './receiptModel.ts';
+import {
+  finalizeReservation,
+  parseReservation,
+  runMeteredWork,
+  type ReservationOutcome,
+} from '../_shared/quotaReservation.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
-/** gpt-6-luna reads the receipt photo or PDF directly. reasoning_effort none keeps the budget on the JSON. */
+/** gpt-6-luna reads the receipt photo or PDF directly. medium matches recipe generation. */
 const MODEL = 'gpt-6-luna';
+/** Reasoning tokens share this cap, so it stays above the previous JSON-only budget. */
+const MAX_COMPLETION_TOKENS = 10_000;
 
 type PlanTier = 'free' | 'premium';
 
@@ -119,19 +129,60 @@ async function resolvePlanTier(
   return 'premium';
 }
 
-async function countScans(
+type QuotaExceeded = Extract<ReservationOutcome, { outcome: 'quota_exceeded' }>;
+
+function quotaCount(value: number | undefined): number {
+  if (typeof value !== 'number') throw new Error('quota_count_missing');
+  return value;
+}
+
+function receiptQuotaResponse(tier: PlanTier, result: QuotaExceeded): Response {
+  const headers = { ...corsHeaders, 'Content-Type': 'application/json' };
+  if (result.error === 'weekly_quota_exceeded') {
+    return new Response(
+      JSON.stringify({
+        error: 'weekly_quota_exceeded',
+        tier,
+        weekly: quotaCount(result.weekly),
+        limit: result.limit,
+      }),
+      { status: 429, headers },
+    );
+  }
+  return new Response(
+    JSON.stringify({
+      error: 'monthly_quota_exceeded',
+      tier,
+      monthly: quotaCount(result.monthly),
+      limit: result.limit,
+    }),
+    { status: 429, headers },
+  );
+}
+
+async function reserveReceiptScan(
   admin: ReturnType<typeof createClient>,
   userId: string,
-  since: Date,
-): Promise<number> {
-  const { count, error } = await admin
-    .from('receipt_scans')
-    .select('*', { count: 'exact', head: true })
-    .eq('user_id', userId)
-    .gte('created_at', since.toISOString());
-
+  tier: PlanTier,
+): Promise<ReservationOutcome> {
+  const now = new Date();
+  const free = tier === 'free';
+  const { data, error } = await admin.rpc('reserve_metered_usage', {
+    p_user_id: userId,
+    p_meter: 'receipt_scan',
+    p_plan_tier: tier,
+    p_day_start: null,
+    p_week_start: free ? sofiaWeekStart(now).toISOString() : null,
+    p_month_start: sofiaMonthStart(now).toISOString(),
+    p_daily_limit: null,
+    p_weekly_limit: free ? QUOTAS.free.weekly : null,
+    p_monthly_limit: free ? QUOTAS.free.monthly : QUOTAS.premium.monthly,
+    p_family_monthly_limit: null,
+    p_uses_family_context: false,
+    p_idempotency_key: null,
+  });
   if (error) throw error;
-  return count ?? 0;
+  return parseReservation(data);
 }
 
 function sofiaOffsetMinutes(date: Date): number {
@@ -165,44 +216,6 @@ function sofiaMonthStart(now: Date): Date {
   const sofiaShifted = new Date(now.getTime() + offsetMin * 60_000);
   const monthStartShifted = Date.UTC(sofiaShifted.getUTCFullYear(), sofiaShifted.getUTCMonth(), 1);
   return new Date(monthStartShifted - offsetMin * 60_000);
-}
-
-async function enforceQuota(
-  admin: ReturnType<typeof createClient>,
-  userId: string,
-  tier: PlanTier,
-): Promise<void> {
-  const now = new Date();
-  const monthStart = sofiaMonthStart(now);
-  const monthly = await countScans(admin, userId, monthStart);
-
-  if (tier === 'free') {
-    const weekStart = sofiaWeekStart(now);
-    const weekly = await countScans(admin, userId, weekStart);
-    const limits = QUOTAS.free;
-
-    if (weekly >= limits.weekly) {
-      throw new Response(
-        JSON.stringify({ error: 'weekly_quota_exceeded', tier, weekly, limit: limits.weekly }),
-        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-    if (monthly >= limits.monthly) {
-      throw new Response(
-        JSON.stringify({ error: 'monthly_quota_exceeded', tier, monthly, limit: limits.monthly }),
-        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-      );
-    }
-    return;
-  }
-
-  const premiumLimit = QUOTAS.premium.monthly;
-  if (monthly >= premiumLimit) {
-    throw new Response(
-      JSON.stringify({ error: 'monthly_quota_exceeded', tier, monthly, limit: premiumLimit }),
-      { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-    );
-  }
 }
 
 function isCategory(v: unknown): v is Category {
@@ -419,8 +432,8 @@ async function callOpenAIExtract(fileBase64: string, mimeType: string): Promise<
           content: buildUserContent(fileBase64, mimeType),
         },
       ],
-      reasoning_effort: 'none',
-      max_completion_tokens: 6000,
+      reasoning_effort: 'medium',
+      max_completion_tokens: MAX_COMPLETION_TOKENS,
     }),
   });
 
@@ -433,12 +446,7 @@ async function callOpenAIExtract(fileBase64: string, mimeType: string): Promise<
   const content = payload?.choices?.[0]?.message?.content;
   if (!content) throw new Error('Empty OpenAI response');
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    throw new Error('OpenAI returned non-JSON content');
-  }
+  const parsed = parseReceiptModelContent(content);
 
   const preview = normalizePreview(parsed);
   if (!preview) throw new Error('Invalid receipt JSON from model');
@@ -484,7 +492,14 @@ Deno.serve(async (req) => {
     const userId = userData.user.id;
     const admin = createClient(supabaseUrl, serviceRoleKey);
 
-    const body = await req.json();
+    const loaded = await readCappedBytes(req.headers.get('content-length'), readerFromRequest(req));
+    if (!loaded.ok) {
+      return new Response(JSON.stringify({ error: 'file_too_large' }), {
+        status: 413,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+    const body = JSON.parse(new TextDecoder().decode(loaded.bytes));
     const fileBase64 = typeof body.image_base64 === 'string' ? body.image_base64 : '';
     const mimeType = typeof body.mime_type === 'string' ? body.mime_type : 'image/jpeg';
     const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
@@ -503,8 +518,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Soft size guard to control OpenAI cost / payload size (covers compressed images and small PDFs).
-    if (fileBase64.length > 12_000_000) {
+    if (base64TooLarge(fileBase64)) {
       return new Response(JSON.stringify({ error: 'file_too_large' }), {
         status: 413,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -512,17 +526,20 @@ Deno.serve(async (req) => {
     }
 
     const tier = await resolvePlanTier(admin, userId);
-    await enforceQuota(admin, userId, tier);
+    const reservation = await reserveReceiptScan(admin, userId, tier);
+    if (reservation.outcome === 'quota_exceeded') return receiptQuotaResponse(tier, reservation);
+    if (reservation.outcome !== 'reserved') throw new Error('invalid_reservation');
 
-    const preview = await callOpenAIExtract(fileBase64, mimeType);
-
-    const { error: meterError } = await admin.from('receipt_scans').insert({
-      user_id: userId,
-      item_count: preview.items.length,
-      plan_tier: tier,
-      cached: false,
-    });
-    if (meterError) throw meterError;
+    const preview = await runMeteredWork(
+      async () => {
+        const extracted = await callOpenAIExtract(fileBase64, mimeType);
+        return { ok: true, value: extracted, patch: { item_count: extracted.items.length } };
+      },
+      (status, patch) =>
+        finalizeReservation(status, patch, (values) =>
+          admin.from('receipt_scans').update(values).eq('id', reservation.id),
+        ),
+    );
 
     // Image is discarded here — never stored in DB.
     return new Response(JSON.stringify(preview), {

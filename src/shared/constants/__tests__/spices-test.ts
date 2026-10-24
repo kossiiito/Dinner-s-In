@@ -28,12 +28,29 @@ describe('isImplicitlyAvailable', () => {
     expect(isImplicitlyAvailable('', [])).toBe(false);
   });
 
+  test('matches a staple or owned spice only when the whole name is that alias', () => {
+    expect(isImplicitlyAvailable('Water chestnuts', [])).toBe(false);
+    expect(isImplicitlyAvailable('Salt pork', [])).toBe(false);
+    expect(isImplicitlyAvailable('Sugar snap peas', ['sugar'])).toBe(false);
+    expect(isImplicitlyAvailable('Mustard greens', ['mustard'])).toBe(false);
+    expect(isImplicitlyAvailable('Dill pickles', ['dill'])).toBe(false);
+
+    expect(isImplicitlyAvailable('Freshly ground black pepper', [])).toBe(true);
+    expect(isImplicitlyAvailable('Extra virgin olive oil', [])).toBe(true);
+    expect(isImplicitlyAvailable('Dill', ['dill'])).toBe(true);
+    expect(isImplicitlyAvailable('Dijon mustard', ['mustard'])).toBe(true);
+  });
+
   test('excludes a selected spice, including a longer name, and keeps it when unselected', () => {
     expect(isImplicitlyAvailable('Paprika', [])).toBe(false);
     expect(isImplicitlyAvailable('Paprika', ['paprika'])).toBe(true);
     expect(isImplicitlyAvailable('smoked paprika', ['paprika'])).toBe(true);
     expect(isImplicitlyAvailable('red pepper flakes', [])).toBe(false);
     expect(isImplicitlyAvailable('red pepper flakes', ['chili_flakes'])).toBe(true);
+    expect(isImplicitlyAvailable('Pepper flakes', ['chili_flakes'])).toBe(true);
+    expect(isImplicitlyAvailable('Pepper flakes', [])).toBe(false);
+    expect(isImplicitlyAvailable('Red chili flakes', ['chili_flakes'])).toBe(true);
+    expect(isImplicitlyAvailable('Bell pepper', ['chili_flakes'])).toBe(false);
   });
 });
 

@@ -7,6 +7,19 @@ import { getSupabaseConfigError, isSupabaseConfigured } from './supabaseErrors';
 let client: SupabaseClient | null = null;
 let warnedConfig = false;
 
+function configuredSupabaseUrl(): string {
+  return env.supabaseUrl || 'https://supabase-not-configured.invalid';
+}
+
+/**
+ * supabase-js derives this as `sb-<project-ref>-auth-token`. Setting any other
+ * value drops every session already stored on device.
+ */
+export function getSupabaseAuthStorageKey(): string {
+  const hostname = new URL(configuredSupabaseUrl()).hostname;
+  return `sb-${hostname.split('.')[0]}-auth-token`;
+}
+
 /**
  * Browser/RN client with anon key + RLS. Session persisted via AsyncStorage.
  * Uses a non-routable placeholder when env is missing so callers get a clear
@@ -26,20 +39,18 @@ export function getSupabase(): SupabaseClient {
       }
     }
 
-    client = createClient(
-      env.supabaseUrl || 'https://supabase-not-configured.invalid',
-      env.supabaseAnonKey || 'anon-key-not-configured',
-      {
-        auth: {
-          storage: AsyncStorage,
-          persistSession: true,
-          autoRefreshToken: true,
-          detectSessionInUrl: false,
-          // iOS auth sessions do not return the implicit-flow URL fragment.
-          flowType: 'pkce',
-        },
+    const supabaseUrl = configuredSupabaseUrl();
+    client = createClient(supabaseUrl, env.supabaseAnonKey || 'anon-key-not-configured', {
+      auth: {
+        storage: AsyncStorage,
+        storageKey: getSupabaseAuthStorageKey(),
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: false,
+        // iOS auth sessions do not return the implicit-flow URL fragment.
+        flowType: 'pkce',
       },
-    );
+    });
   }
   return client;
 }

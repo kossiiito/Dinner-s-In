@@ -48,7 +48,7 @@ export function PantryModeSelector({ value, onChange, useSoonDisabled }: Props) 
 
   return (
     <View style={styles.list}>
-      <AppText variant="label">{bg.suggestions.pantryModeTitle}</AppText>
+      <AppText variant="subtitle">{bg.suggestions.pantryModeTitle}</AppText>
       <View style={styles.grid}>
         {PANTRY_MODES.map((mode) => {
           const active = mode === value;
@@ -83,8 +83,9 @@ export function PantryModeSelector({ value, onChange, useSoonDisabled }: Props) 
                 <Image source={MODE_IMAGES[mode]} style={styles.modeImage} resizeMode="cover" />
               </View>
               <AppText
+                variant="label"
                 numberOfLines={2}
-                style={[styles.title, { color: active ? palette.brassText : palette.text }]}
+                style={{ color: active ? palette.brassText : palette.text }}
               >
                 {labels.title}
               </AppText>
@@ -106,7 +107,6 @@ const styles = StyleSheet.create({
   card: {
     flexGrow: 1,
     flexBasis: '46%',
-    minHeight: 148,
     gap: spacing.sm,
     padding: spacing.sm,
     borderRadius: radius.lg,
@@ -132,11 +132,5 @@ const styles = StyleSheet.create({
   modeImage: {
     width: '100%',
     height: '100%',
-  },
-  title: {
-    minHeight: 36,
-    fontWeight: '600',
-    fontSize: 14,
-    lineHeight: 18,
   },
 });

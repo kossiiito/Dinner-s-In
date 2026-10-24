@@ -53,6 +53,25 @@ function edgeErrorMessage(raw: EdgeErrorResponse | null, fallback: string): stri
   return `${message}${code}${requestId}`;
 }
 
+type StatusError = Error & { status?: number };
+
+function withShareEndedStatus(message: string, status: number | undefined): Error {
+  const error = new Error(message) as StatusError;
+  if (status === 410) error.status = 410;
+  return error;
+}
+
+function isShareEndedError(error: unknown): boolean {
+  return error instanceof Error && (error as StatusError).status === 410;
+}
+
+type PostgrestWriteError = { code?: string; message?: string };
+
+function throwShareWriteError(error: PostgrestWriteError): never {
+  const detail = new Error(error.message?.trim() || 'Request failed');
+  throw new Error(formatSupabaseNetworkError(detail));
+}
+
 function fromEdgeSummary(raw: EdgeSummaryResponse): DinnerShareSummary {
   return {
     share: {
@@ -98,6 +117,7 @@ async function invokeDinnerShare(body: Record<string, unknown>): Promise<EdgeSum
     if (error) {
       const fnError = error as { message?: string; context?: Response };
       const response = fnError.context;
+      const status = typeof response?.status === 'number' ? response.status : undefined;
       if (response && typeof response.clone === 'function') {
         let parsed: EdgeErrorResponse | null = null;
         try {
@@ -106,20 +126,23 @@ async function invokeDinnerShare(body: Record<string, unknown>): Promise<EdgeSum
           // A non-JSON response falls through to the SDK error message.
         }
         if (parsed) {
-          throw new Error(edgeErrorMessage(parsed, fnError.message ?? 'Request failed'));
+          throw withShareEndedStatus(
+            edgeErrorMessage(parsed, fnError.message ?? 'Request failed'),
+            status,
+          );
         }
       }
-      const status = typeof response?.status === 'number' && response.status > 0
-        ? ` (HTTP ${response.status})`
-        : '';
-      throw new Error(`${fnError.message ?? 'Request failed'}${status}`);
+      const statusLabel = status && status > 0 ? ` (HTTP ${status})` : '';
+      throw withShareEndedStatus(`${fnError.message ?? 'Request failed'}${statusLabel}`, status);
     }
     if (data?.error) {
       throw new Error(edgeErrorMessage(data as EdgeErrorResponse, 'Request failed'));
     }
     return data as EdgeSummaryResponse;
   } catch (error) {
-    throw new Error(formatSupabaseNetworkError(error));
+    const wrapped = new Error(formatSupabaseNetworkError(error));
+    if (isShareEndedError(error)) (wrapped as StatusError).status = 410;
+    throw wrapped;
   }
 }
 
@@ -153,8 +176,14 @@ export function useDinnerShare() {
     queryKey: ['dinnerShareSummary', activeShareId ?? 'none'],
     queryFn: async (): Promise<DinnerShareSummary | null> => {
       if (!activeShareId) return null;
-      const raw = await invokeDinnerShare({ action: 'summary', share_id: activeShareId });
-      return fromEdgeSummary(raw);
+      try {
+        const raw = await invokeDinnerShare({ action: 'summary', share_id: activeShareId });
+        return fromEdgeSummary(raw);
+      } catch (error) {
+        if (!isShareEndedError(error)) throw error;
+        void qc.invalidateQueries({ queryKey: activeShareKey });
+        return null;
+      }
     },
     enabled: Boolean(activeShareId),
   });
@@ -179,6 +208,23 @@ export function useDinnerShare() {
     mutationFn: async (shareId: string) => {
       if (!userId) throw new Error('Sign in required');
       const sb = getSupabase();
+      const { data, error: roleError } = await sb
+        .from('dinner_shares')
+        .select('host_user_id')
+        .eq('id', shareId)
+        .maybeSingle();
+      if (roleError) throw new Error(formatSupabaseNetworkError(roleError));
+      if (data?.host_user_id === userId) {
+        const { error } = await sb.from('dinner_shares').delete().eq('id', shareId).eq('host_user_id', userId);
+        if (error) throw new Error(formatSupabaseNetworkError(error));
+        return;
+      }
+      const { error: profileError } = await sb
+        .from('dinner_share_profiles')
+        .delete()
+        .eq('share_id', shareId)
+        .eq('added_by', userId);
+      if (profileError) throw new Error(formatSupabaseNetworkError(profileError));
       const { error } = await sb
         .from('dinner_share_members')
         .delete()
@@ -193,11 +239,7 @@ export function useDinnerShare() {
     mutationFn: async (shareId: string) => {
       if (!userId) throw new Error('Sign in required');
       const sb = getSupabase();
-      const { error } = await sb
-        .from('dinner_shares')
-        .update({ status: 'ended' })
-        .eq('id', shareId)
-        .eq('host_user_id', userId);
+      const { error } = await sb.from('dinner_shares').delete().eq('id', shareId).eq('host_user_id', userId);
       if (error) throw new Error(formatSupabaseNetworkError(error));
     },
     onSuccess: invalidateAll,
@@ -210,7 +252,8 @@ export function useDinnerShare() {
       const { error } = await sb
         .from('dinner_share_profiles')
         .insert({ share_id: shareId, profile_id: profileId, added_by: userId });
-      if (error && !error.message.includes('duplicate')) throw new Error(formatSupabaseNetworkError(error));
+      // 23505: this profile is already attached to the share.
+      if (error && error.code !== '23505') throwShareWriteError(error);
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['dinnerShareSummary'] }),
   });
@@ -223,7 +266,7 @@ export function useDinnerShare() {
         .delete()
         .eq('share_id', shareId)
         .eq('profile_id', profileId);
-      if (error) throw new Error(formatSupabaseNetworkError(error));
+      if (error) throwShareWriteError(error);
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['dinnerShareSummary'] }),
   });

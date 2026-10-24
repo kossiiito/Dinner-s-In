@@ -37,9 +37,11 @@ import {
   RecipeGenerationButton,
   RecipeGenerationPreview,
 } from '@/features/suggestions/components/RecipeGenerationPreview';
-import { RecipeImage } from '@/features/suggestions/components/RecipeImage';
+import { RecipeIllustration } from '@/features/suggestions/components/RecipeIllustration';
 import { ServingsStepper } from '@/features/suggestions/components/ServingsStepper';
 import { useRecipeGenerationProgress } from '@/features/suggestions/hooks/useRecipeGenerationProgress';
+import { useIllustrationQuota } from '@/features/suggestions/hooks/useIllustrationQuota';
+import { useRecipeIllustration } from '@/features/suggestions/hooks/useRecipeIllustration';
 import {
   InsufficientIngredients,
   PantryMode,
@@ -60,7 +62,7 @@ import { AppText } from '@/shared/ui/AppText';
 import { Badge } from '@/shared/ui/Badge';
 import { Card } from '@/shared/ui/Card';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
-import { Screen } from '@/shared/ui/Screen';
+import { Screen, useScreenTopInset } from '@/shared/ui/Screen';
 import {
   FLOATING_TAB_ISLAND_HEIGHT,
   floatingTabBarBottomOffset,
@@ -114,12 +116,12 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   const activeProfileIds = useFamilySelectionStore((s) => s.activeProfileIds);
   const avatarSelections = useProfileAvatarStore((s) => s.avatars);
   const toggleFamilyProfile = useFamilySelectionStore((s) => s.toggleProfile);
-  const activeShareId = useFamilySelectionStore((s) => s.activeShareId);
   const activeProfiles = familyProfiles.filter((p) => activeProfileIds.includes(p.id));
-  const { summary: dinnerShareSummary } = useDinnerShare();
+  const { summary: dinnerShareSummary, activeShareId: liveShareId } = useDinnerShare();
   const isDinnerShareHost = Boolean(
     dinnerShareSummary && userId && dinnerShareSummary.share.hostUserId === userId,
   );
+  const hostShareId = isDinnerShareHost ? liveShareId : null;
 
   useEffect(() => {
     if (!route.params?.useSoon) return;
@@ -161,6 +163,15 @@ export function SuggestionsScreen({ navigation, route }: Props) {
     item.category ? { name: item.name, category: item.category } : { name: item.name },
   );
   const recipeId = generatedRecipe?.id;
+  const pictureQuota = useIllustrationQuota(userId);
+  const illustration = useRecipeIllustration(
+    recipeId,
+    generatedRecipe?.illustration_url,
+    undefined,
+    (tier) => {
+      if (tier === 'free') navigation.getParent()?.navigate('Paywall' as never);
+    },
+  );
   const favorited = isFavorite(recipeId);
   const canGenerate = Boolean(userId) && ingredients.length > 0;
   const parsedServings = Math.min(12, Math.max(1, servingsCount));
@@ -186,13 +197,13 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           dislikes: profile.dislikes,
           likes: profile.likes,
         })),
-        activeShareId: isDinnerShareHost ? activeShareId : null,
+        activeShareId: hostShareId,
         sharedRestrictions: isDinnerShareHost ? dinnerShareSummary?.merged : null,
       }),
     [
       activeProfileIds,
       activeProfiles,
-      activeShareId,
+      hostShareId,
       allergens,
       dietTags,
       dinnerShareSummary?.merged,
@@ -265,7 +276,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
         keywords: keywordsForDietTags(dietTags),
         forceRefresh: options?.forceRefresh ?? false,
         extraRestrictions,
-        sharedShareId: isDinnerShareHost ? activeShareId ?? undefined : undefined,
+        sharedShareId: hostShareId ?? undefined,
         servings: parsedServings || undefined,
         pantryMode: mode,
         excludedTitles: generatedTitles,
@@ -314,7 +325,10 @@ export function SuggestionsScreen({ navigation, route }: Props) {
       if (recipeActionsBlocked) showRecipeSafetyBlock();
       return;
     }
-    await addFavorite(recipeId, generatedRecipe);
+    await addFavorite(recipeId, {
+      ...generatedRecipe,
+      ...(illustration.url ? { illustration_url: illustration.url } : {}),
+    });
   };
 
   const reportAddedItems = (names: string[]) => {
@@ -325,7 +339,9 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           message:
             addedCount === 0
               ? bg.suggestions.addMissingAlreadyThere
-              : bg.suggestions.addMissingSuccess.replace('{count}', String(addedCount)),
+              : addedCount === 1
+                ? bg.suggestions.addMissingSuccessOne
+                : bg.suggestions.addMissingSuccess.replace('{count}', String(addedCount)),
         });
       })
       .catch((error: unknown) => {
@@ -383,6 +399,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   );
 
   const insets = useSafeAreaInsets();
+  const topInset = useScreenTopInset();
   const tabInset = useFloatingTabBarInset();
   const dockBottom =
     tabInset > 0
@@ -399,17 +416,17 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   const dockExtra = blockMessage ? 36 : 0;
 
   return (
-    <Screen padded edges={['top', 'left', 'right']}>
+    <Screen padded edges={['left', 'right']}>
       <View style={styles.flex}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
             styles.content,
-            { paddingBottom: dockBottom + 56 + dockExtra + spacing.xl },
+            { paddingTop: topInset, paddingBottom: dockBottom + 56 + dockExtra + spacing.xl },
           ]}
         >
-          {userId && (familyProfiles.length > 0 || activeShareId) ? (
+          {userId && (familyProfiles.length > 0 || hostShareId) ? (
           <Card onPress={goToFamily}>
             <View style={styles.familyHeaderRow}>
               <AppText variant="subtitle">{bg.family.filtersTitle}</AppText>
@@ -444,7 +461,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
                 })}
               </View>
             ) : null}
-            {activeShareId ? (
+            {hostShareId ? (
               <Badge label={bg.family.activeShare} variant="premium" />
             ) : null}
           </Card>
@@ -543,8 +560,6 @@ export function SuggestionsScreen({ navigation, route }: Props) {
               </View>
             ) : null}
 
-            <RecipeImage uri={generatedRecipe.image_url} />
-
             <View style={styles.recipeHeader}>
               <View style={{ flex: 1, gap: spacing.xs }}>
                 <AppText variant="subtitle">{generatedRecipe.title}</AppText>
@@ -571,6 +586,21 @@ export function SuggestionsScreen({ navigation, route }: Props) {
                 </Pressable>
               ) : null}
             </View>
+
+            <RecipeIllustration
+              url={illustration.url}
+              loading={illustration.loading}
+              error={illustration.error}
+              usageNote={pictureQuota.label}
+              disabled={!recipeId}
+              onPress={() => {
+                if (recipeActionsBlocked) {
+                  showRecipeSafetyBlock();
+                  return;
+                }
+                illustration.request('recipe');
+              }}
+            />
 
             {generatedRecipe.nutrition_per_100g ? (
               <NutritionStats nutrition={generatedRecipe.nutrition_per_100g} style={styles.recipeNutrition} />
@@ -634,7 +664,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
                 loading={isAddingMany}
                 disabled={isAddingMany || recipeActionsBlocked}
                 onPress={handleAddMissingToShopping}
-                style={{ marginTop: spacing.md, borderWidth: 1, borderColor: palette.textMuted }}
+                style={{ marginTop: spacing.md }}
               />
             ) : null}
 
@@ -660,7 +690,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
               iconName="refresh-outline"
               disabled={!canGenerate || generation.busy}
               onPress={() => handleGenerate({ forceRefresh: true })}
-              style={{ marginTop: spacing.sm, borderWidth: 1, borderColor: palette.textMuted }}
+              style={{ marginTop: spacing.sm }}
             />
           </Card>
         ) : null}

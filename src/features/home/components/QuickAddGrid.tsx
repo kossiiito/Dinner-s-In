@@ -89,7 +89,6 @@ const styles = StyleSheet.create({
   },
   title: {
     ...typography.subtitle,
-    fontWeight: '700',
   },
   row: {
     gap: spacing.sm,

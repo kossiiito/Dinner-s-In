@@ -21,10 +21,4 @@ export interface BillingPort {
   getPlanTier: () => Promise<PlanTier>;
   /** Remaining quota for an entitlement (server is source of truth for AI). */
   getCachedQuotas?: () => Promise<Partial<Record<Entitlement, number>>>;
-  /**
-   * Redeem a promo/offer code. RevenueCat's mobile SDK does not expose native
-   * code redemption, so this opens the platform store's redemption screen —
-   * the user finishes redeeming there, then should restore purchases.
-   */
-  redeemPromoCode?: (code: string) => Promise<void>;
 }

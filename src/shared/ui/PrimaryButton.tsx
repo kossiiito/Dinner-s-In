@@ -26,6 +26,8 @@ type Props = {
   iconName?: React.ComponentProps<typeof Ionicons>['name'];
   iconImageSource?: ImageSourcePropType;
   compact?: boolean;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
 };
 
 export function PrimaryButton({
@@ -39,22 +41,17 @@ export function PrimaryButton({
   iconName,
   iconImageSource,
   compact,
+  accessibilityLabel,
+  accessibilityHint,
 }: Props) {
   const { palette } = useAppTheme();
-  const isPrimary = variant === 'primary';
-  const isAccent = variant === 'accent' || variant === 'brass';
+  const isFilled = variant === 'primary' || variant === 'accent' || variant === 'brass';
   const isSecondary = variant === 'secondary';
   const isGhost = variant === 'ghost';
 
-  const bg = isPrimary
-    ? palette.primary
-    : isAccent
-      ? palette.brassMid
-      : isSecondary
-        ? palette.cream
-        : 'transparent';
-  const border = isSecondary ? palette.chipBorder : 'transparent';
-  const textColor = isPrimary || isAccent ? '#FFFFFF' : palette.text;
+  const bg = isFilled ? palette.primary : isSecondary ? palette.cream : 'transparent';
+  const border = isSecondary ? palette.textMuted : 'transparent';
+  const textColor = isFilled ? palette.primaryContrast : palette.text;
 
   return (
     <Pressable
@@ -62,7 +59,8 @@ export function PrimaryButton({
       disabled={disabled || loading}
       accessibilityRole="button"
       accessibilityState={{ disabled: Boolean(disabled || loading), busy: Boolean(loading) }}
-      accessibilityLabel={title}
+      accessibilityLabel={accessibilityLabel ?? title}
+      accessibilityHint={accessibilityHint}
       style={({ pressed }) => [
         styles.base,
         styles.pill,

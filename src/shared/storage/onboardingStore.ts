@@ -29,17 +29,28 @@ type OnboardingState = OnboardingPreferences & {
   prefsSynced: boolean;
   /** Local edits that must be pushed before a remote row may replace them. */
   isDirty: boolean;
-  /** ISO time of the last local preference edit. Compared with preferences.updated_at. */
+  /** ISO time of the last local preference edit. Not the compare-and-swap token. */
   updatedAt: string | null;
+  /**
+   * Exact `preferences.updated_at` last returned by the server.
+   * Saves compare against this string. The update trigger overwrites any
+   * timestamp the client sends, and parsing it through Date drops microseconds.
+   */
+  remoteUpdatedAt: string | null;
   /** Account that owns the persisted prefs. Null until this device binds them. */
   ownerUserId: string | null;
   /** True after persist rehydration finishes, including when storage fails. */
   hasHydrated: boolean;
   hydrationFailed: boolean;
-  /** True after this session has merged server prefs with the hydrated store. */
+  /** True only after a successful preferences load in this session. */
   remoteReconciled: boolean;
   /** Session-only. True when the preferences row could not be read. */
   preferencesLoadFailed: boolean;
+  /**
+   * Session-only. True after a stale server row replaced local edits, until
+   * the next successful save. Settings uses it to explain the replacement.
+   */
+  preferencesStaleNotice: boolean;
   setDisplayName: (displayName: string) => void;
   setGoals: (goals: string[]) => void;
   setDietTags: (tags: string[]) => void;
@@ -80,11 +91,13 @@ export const useOnboardingStore = create<OnboardingState>()(
       prefsSynced: false,
       isDirty: false,
       updatedAt: null,
+      remoteUpdatedAt: null,
       ownerUserId: null,
       hasHydrated: false,
       hydrationFailed: false,
       remoteReconciled: false,
       preferencesLoadFailed: false,
+      preferencesStaleNotice: false,
       setDisplayName: (displayName) => set({ displayName, ...unsyncedPatch() }),
       setGoals: (goals) => set({ goals: canonicalGoals(goals), ...unsyncedPatch() }),
       setDietTags: (dietTags) => set({ dietTags: canonicalDietTags(dietTags), ...unsyncedPatch() }),
@@ -109,9 +122,11 @@ export const useOnboardingStore = create<OnboardingState>()(
           prefsSynced: false,
           isDirty: false,
           updatedAt: null,
+          remoteUpdatedAt: null,
           ownerUserId: null,
           remoteReconciled: false,
           preferencesLoadFailed: false,
+          preferencesStaleNotice: false,
         }),
       getPreferencesPayload: () => {
         const { displayName, goals, dietTags, allergens, householdSize, mealPreferences, spiceRack } = get();
@@ -142,6 +157,7 @@ export const useOnboardingStore = create<OnboardingState>()(
         prefsSynced: state.prefsSynced,
         isDirty: state.isDirty,
         updatedAt: state.updatedAt,
+        remoteUpdatedAt: state.remoteUpdatedAt,
         ownerUserId: state.ownerUserId,
       }),
       onRehydrateStorage: () => (state, error) => {

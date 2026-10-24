@@ -23,12 +23,18 @@ export function readMutationError(error: unknown, fallback: string): string {
   return fallback;
 }
 
-/**
- * name_key is generated as lower(trim(name)). PostgREST on_conflict cannot
- * target that expression, so the batch upsert conflicts on the stored column.
- */
-const SHOPPING_NAME_CONFLICT = 'user_id,name_key';
+type ShoppingNameRow = {
+  id: string;
+  name: string;
+  checked: boolean;
+  sort_order: number;
+  name_key?: string;
+};
 
+/**
+ * name_key is lower(trim(name)). An unchecked row stays put, including its
+ * sort_order. A checked row is reopened in place and counts as added.
+ */
 async function insertShoppingItems(
   userId: string | undefined,
   names: string[],
@@ -39,27 +45,54 @@ async function insertShoppingItems(
   if (uniqueNew.length === 0) return 0;
 
   const sb = getSupabase();
+  const keys = uniqueNew.map((name) => normalizeName(name));
+  const { data: existingRows, error: readError } = await sb
+    .from('shopping_items')
+    .select('id, name, checked, sort_order, name_key')
+    .eq('user_id', userId)
+    .in('name_key', keys);
+  if (readError) throw readError;
+
+  const matches = (existingRows ?? []) as ShoppingNameRow[];
+  const toUncheck: string[] = [];
+  const toInsert: { user_id: string; name: string; checked: boolean; sort_order: number }[] = [];
   let sortOrder = existingCount + 1;
-  const rows = uniqueNew.map((name) => {
-    const row = {
+
+  for (const name of uniqueNew) {
+    const key = normalizeName(name);
+    const named = matches.filter((row) => (row.name_key ?? normalizeName(row.name)) === key);
+    if (named.some((row) => !row.checked)) continue;
+
+    const checked = named.find((row) => row.checked);
+    if (checked) {
+      toUncheck.push(checked.id);
+      continue;
+    }
+
+    toInsert.push({
       user_id: userId,
       name,
       checked: false,
       sort_order: sortOrder,
-    };
+    });
     sortOrder += 1;
-    return row;
-  });
+  }
 
-  const { data, error } = await sb
-    .from('shopping_items')
-    .upsert(rows, {
-      onConflict: SHOPPING_NAME_CONFLICT,
-      ignoreDuplicates: true,
-    })
-    .select('id');
-  if (error) throw error;
-  return Array.isArray(data) ? data.length : 0;
+  if (toUncheck.length > 0) {
+    const { error } = await sb
+      .from('shopping_items')
+      .update({ checked: false })
+      .in('id', toUncheck)
+      .eq('user_id', userId);
+    if (error) throw error;
+  }
+
+  if (toInsert.length > 0) {
+    const { error } = await sb.from('shopping_items').insert(toInsert);
+    if (error) throw error;
+  }
+
+  return toInsert.length + toUncheck.length;
 }
 
 function uniqueItemNames(names: string[]): string[] {

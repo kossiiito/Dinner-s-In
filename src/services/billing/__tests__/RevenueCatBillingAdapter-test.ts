@@ -1,4 +1,4 @@
-import { customerInfoWithTier, purchasesMock } from '@/test/mocks/purchases';
+import { customerInfoWithTier, INTRO_ELIGIBILITY_STATUS, purchasesMock } from '@/test/mocks/purchases';
 import { RevenueCatBillingAdapter } from '@/services/billing/RevenueCatBillingAdapter';
 
 const mockIsExpoGo = jest.fn(() => false);
@@ -67,6 +67,72 @@ describe('RevenueCatBillingAdapter', () => {
     await adapter.configure('user-1');
 
     expect(await adapter.getPlanTier()).toBe('free');
+  });
+
+  function monthlyOfferings() {
+    return {
+      current: {
+        monthly: {
+          product: {
+            identifier: 'premium_monthly',
+            price: 7.5,
+            priceString: '$7.50',
+            currencyCode: 'USD',
+            introPrice: {
+              price: 0,
+              priceString: '$0.00',
+              periodUnit: 'MONTH',
+              periodNumberOfUnits: 1,
+              cycles: 1,
+            },
+          },
+        },
+        annual: {
+          product: {
+            price: 75,
+            priceString: '$75.00',
+            currencyCode: 'USD',
+            introPrice: null,
+          },
+        },
+        availablePackages: [],
+      },
+      all: {},
+    };
+  }
+
+  test('reads a one-month introductory price when the user is eligible', async () => {
+    purchasesMock.getOfferings.mockResolvedValue(monthlyOfferings());
+    purchasesMock.checkTrialOrIntroductoryPriceEligibility.mockResolvedValue({
+      premium_monthly: {
+        status: INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_ELIGIBLE,
+        description: 'eligible',
+      },
+    });
+    const adapter = new RevenueCatBillingAdapter();
+
+    await adapter.configure('user-1');
+    const prices = await adapter.getSubscriptionPrices();
+
+    expect(prices?.monthly).toBe('$7.50');
+    expect(prices?.monthlyIntro).toEqual({ priceString: null });
+  });
+
+  test('hides the introductory price when the user is not eligible', async () => {
+    purchasesMock.getOfferings.mockResolvedValue(monthlyOfferings());
+    purchasesMock.checkTrialOrIntroductoryPriceEligibility.mockResolvedValue({
+      premium_monthly: {
+        status: INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_INELIGIBLE,
+        description: 'ineligible',
+      },
+    });
+    const adapter = new RevenueCatBillingAdapter();
+
+    await adapter.configure('user-1');
+    const prices = await adapter.getSubscriptionPrices();
+
+    expect(prices?.monthly).toBe('$7.50');
+    expect(prices?.monthlyIntro).toBeUndefined();
   });
 
   test('updates listeners when a purchase webhook-style customer info event arrives', async () => {

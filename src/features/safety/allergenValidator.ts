@@ -229,12 +229,14 @@ export function findAllergenViolations(ingredients: string[], restrictions: stri
   return violations;
 }
 
-export type RecipeForSafety = Pick<MealRecipe, 'title' | 'ingredients' | 'steps'>;
+export type RecipeForSafety = Pick<MealRecipe, 'title' | 'steps'> & {
+  ingredients: Array<Pick<MealRecipe['ingredients'][number], 'name' | 'notes'>>;
+};
 
-/** Collect all searchable text from a recipe (ingredients, title, steps). */
+/** Title, each ingredient name, its notes, and the steps. */
 export function recipeTextFields(recipe: RecipeForSafety): string[] {
   return [
-    ...recipe.ingredients.map((ingredient) => ingredient.name),
+    ...recipe.ingredients.flatMap((ingredient) => [ingredient.name, ingredient.notes ?? '']),
     recipe.title,
     ...(recipe.steps ?? []),
   ].filter(Boolean);

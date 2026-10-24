@@ -53,8 +53,8 @@ export type MealRecipe = {
   /** AI-estimated nutrition per 100g of the finished dish. */
   nutrition_per_100g?: NutritionPer100g;
   cached?: boolean;
-  /** Dish photo looked up server-side (e.g. Unsplash); omitted when unavailable. */
-  image_url?: string;
+  /** Plated-food illustration saved on the recipe. Absent until the user asks for one. */
+  illustration_url?: string;
 };
 
 export type InsufficientIngredients = {
@@ -144,6 +144,7 @@ const MEAL_PROXY_ERROR_CODES = new Set([
   'GENERATION_FAILED',
   'ALLERGEN_VIOLATION',
   'PREFERENCES_UNAVAILABLE',
+  'GENERATION_IN_PROGRESS',
 ]);
 
 function readMealProxyError(data: unknown): string | null {

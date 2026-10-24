@@ -4,7 +4,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import React, { useCallback, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Platform,
   Pressable,
   StyleSheet,
@@ -16,7 +15,7 @@ import {
 import type { RootStackParamList } from '@/app/navigation/types';
 import { useGettingStartedStore } from '@/features/home/state/gettingStartedStore';
 import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
-import { usePantryStore, type PantryItem } from '@/features/pantry/state/pantryStore';
+import { pantryNameKey, usePantryStore, type PantryItem } from '@/features/pantry/state/pantryStore';
 import { ScanDropzone } from '@/features/receipt/components/ScanDropzone';
 import { ScanPrivacyNote, ScanTips } from '@/features/receipt/components/ScanTips';
 import { UploadActions } from '@/features/receipt/components/UploadActions';
@@ -28,6 +27,11 @@ import type { ReceiptEditableItem, ReminderType } from '@/features/receipt/types
 import { compressReceiptImage } from '@/features/receipt/utils/compressImage';
 import { readPdfAsBase64 } from '@/features/receipt/utils/readDocumentFile';
 import { schedulePantryReminders } from '@/features/receipt/utils/scheduleReminders';
+import { RecipeGenerationPreview } from '@/features/suggestions/components/RecipeGenerationPreview';
+import {
+  useRecipeGenerationProgress,
+  type RecipeGenerationPhase,
+} from '@/features/suggestions/hooks/useRecipeGenerationProgress';
 import { getBillingService } from '@/services/billing';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { bg } from '@/shared/i18n/strings';
@@ -48,6 +52,10 @@ type Props = NativeStackScreenProps<RootStackParamList, 'ReceiptScan'>;
 type Phase = 'pick' | 'scanning' | 'preview';
 
 const genLocalId = () => Math.random().toString(36).slice(2, 10);
+
+function isSyncedPantryId(id: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
+}
 
 function freshnessLabel(item: ReceiptEditableItem): string {
   if (item.reminder_type === 'forgotten_check') {
@@ -170,13 +178,15 @@ function PreviewItemCard({ item, showSkipReason, onUpdate, onRemove }: PreviewIt
 
 export function ReceiptScanScreen({ navigation }: Props) {
   const { palette } = useAppTheme();
-  const addItem = usePantryStore((s) => s.addItem);
-  const { userId, syncNow } = usePantrySyncController();
+  const acceptReceiptItems = usePantryStore((s) => s.acceptReceiptItems);
+  const { userId, syncNow, updateItemAndSync } = usePantrySyncController();
   const queryClient = useQueryClient();
   const quotaQuery = useReceiptQuota(userId);
   const scanMutation = useReceiptScan();
 
   const [phase, setPhase] = useState<Phase>('pick');
+  const [loadPhase, setLoadPhase] = useState<RecipeGenerationPhase>('idle');
+  const loading = useRecipeGenerationProgress(loadPhase, bg.receipt.scanSteps);
   const [items, setItems] = useState<ReceiptEditableItem[]>([]);
   const [purchaseDate, setPurchaseDate] = useState<string | null>(null);
   const [storeName, setStoreName] = useState<string | null>(null);
@@ -191,6 +201,12 @@ export function ReceiptScanScreen({ navigation }: Props) {
       .then(setPlanTier);
   }, []);
 
+  React.useEffect(() => {
+    if (loadPhase === 'success' && loading.revealed) {
+      setPhase('preview');
+    }
+  }, [loadPhase, loading.revealed]);
+
   const includedCount = useMemo(() => items.filter((i) => i.included).length, [items]);
   const kitchenItems = useMemo(() => items.filter((i) => !i.skipped), [items]);
   const skippedItems = useMemo(() => items.filter((i) => i.skipped), [items]);
@@ -198,6 +214,7 @@ export function ReceiptScanScreen({ navigation }: Props) {
   const runScanFromPayload = useCallback(
     async (loadPayload: () => Promise<{ base64: string; mimeType: string }>) => {
       setError(null);
+      setLoadPhase('pending');
       setPhase('scanning');
       try {
         const { base64, mimeType } = await loadPayload();
@@ -218,14 +235,15 @@ export function ReceiptScanScreen({ navigation }: Props) {
             included: item.skipped !== true,
           })),
         );
-        setPhase('preview');
+        setLoadPhase('success');
         void queryClient.invalidateQueries({ queryKey: receiptQuotaQueryKey(userId) });
         useGettingStartedStore.getState().markReceiptScanned();
-        // Fire-and-forget: the scanned preview is already on screen; the interstitial (if any) is just a bonus screen.
+        // Fire-and-forget: the preview follows the finish animation; the interstitial must not block it.
         void recordFreemiumAction('receipt_scan');
       } catch (err) {
         const message = err instanceof Error ? err.message : bg.common.error;
         setError(message);
+        setLoadPhase('error');
         setPhase('pick');
         if (isQuotaExceededError(message)) {
           navigation.navigate('Paywall');
@@ -372,27 +390,29 @@ export function ReceiptScanScreen({ navigation }: Props) {
         source: 'receipt',
       }));
 
-      for (const entry of toAdd) {
-        addItem(entry);
-      }
-
-      // Re-read store so we schedule with generated ids.
-      const justAdded = usePantryStore
-        .getState()
-        .items.filter((i) =>
-          toAdd.some(
-            (t) =>
-              t.name.toLowerCase() === i.name.toLowerCase() &&
-              i.source === 'receipt' &&
-              i.purchasedAt === purchasedAt,
-          ),
-        );
+      const touchedIds = new Set(acceptReceiptItems(toAdd));
+      const mergedItems = usePantryStore.getState().items.filter((item) => touchedIds.has(item.id));
+      const touchedKeys = new Set(mergedItems.map((item) => pantryNameKey(item.name)));
 
       if (userId) {
+        for (const item of mergedItems) {
+          if (!isSyncedPantryId(item.id)) continue;
+          await updateItemAndSync(item.id, {
+            quantity: item.quantity,
+            unit: item.unit,
+            purchasedAt: item.purchasedAt,
+            estimatedExpiresAt: item.estimatedExpiresAt,
+            reminderAt: item.reminderAt,
+            reminderType: item.reminderType,
+          }).catch(() => undefined);
+        }
         await syncNow().catch(() => undefined);
       }
 
-      await schedulePantryReminders(justAdded).catch(() => 0);
+      const justMerged = usePantryStore
+        .getState()
+        .items.filter((item) => touchedKeys.has(pantryNameKey(item.name)));
+      await schedulePantryReminders(justMerged).catch(() => 0);
 
       showAppDialog({
         title: bg.receipt.savedTitle,
@@ -445,20 +465,12 @@ export function ReceiptScanScreen({ navigation }: Props) {
         ) : null}
 
         {phase === 'scanning' ? (
-          <View
-            style={[
-              styles.loadingZone,
-              { backgroundColor: palette.card, borderColor: palette.border },
-            ]}
-          >
-            <ActivityIndicator color={palette.primary} size="large" />
-            <AppText variant="subtitle" style={{ textAlign: 'center' }}>
-              {bg.receipt.scanning}
-            </AppText>
-            <AppText variant="muted" style={{ textAlign: 'center' }}>
-              {bg.receipt.scanningSub}
-            </AppText>
-          </View>
+          <RecipeGenerationPreview
+            message={loading.message}
+            stepIndex={loading.stepIndex}
+            reduceMotion={loading.reduceMotion}
+            progress={loading.progress}
+          />
         ) : null}
 
         {phase === 'preview' ? (
@@ -507,7 +519,7 @@ export function ReceiptScanScreen({ navigation }: Props) {
               </View>
             ) : null}
 
-            <PrimaryButton title={bg.receipt.addMissing} variant="ghost" onPress={addManualItem} />
+            <PrimaryButton title={bg.receipt.addMissing} variant="secondary" onPress={addManualItem} />
 
             <PrimaryButton
               title={
@@ -524,9 +536,10 @@ export function ReceiptScanScreen({ navigation }: Props) {
 
             <PrimaryButton
               title={bg.receipt.rescan}
-              variant="ghost"
+              variant="secondary"
               onPress={() => {
                 setItems([]);
+                setLoadPhase('idle');
                 setPhase('pick');
               }}
             />
@@ -571,15 +584,6 @@ const styles = StyleSheet.create({
   primaryAction: {
     minHeight: 48,
     borderRadius: radius.lg,
-  },
-  loadingZone: {
-    minHeight: 240,
-    borderWidth: 1,
-    borderRadius: radius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.md,
-    padding: spacing.lg,
   },
   list: { gap: spacing.sm },
   skippedSection: { gap: spacing.sm },

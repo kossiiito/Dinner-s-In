@@ -32,7 +32,6 @@ import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
 import { Badge } from '@/shared/ui/Badge';
 import { Card } from '@/shared/ui/Card';
-import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { ThemeToggle } from '@/shared/ui/ThemeToggle';
 
@@ -40,8 +39,6 @@ function open(url: string) {
   if (!url.startsWith('https://')) return;
   void Linking.openURL(url);
 }
-
-const CHEVRON_COLOR = '#9CA3AF';
 
 function SectionLabel({ children }: { children: string }) {
   const { palette } = useAppTheme();
@@ -119,7 +116,7 @@ function SettingsRow({
         </AppText>
         {subtitle ? <AppText variant="caption">{subtitle}</AppText> : null}
       </View>
-      {showChevron ? <Ionicons name="chevron-forward" size={18} color={CHEVRON_COLOR} /> : null}
+      {showChevron ? <Ionicons name="chevron-forward" size={18} color={palette.textMuted} /> : null}
     </Pressable>
   );
 }
@@ -161,6 +158,7 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
   const setSpiceRack = useOnboardingStore((s) => s.setSpiceRack);
   const setGoals = useOnboardingStore((s) => s.setGoals);
   const { syncNow, isSyncing, error: preferencesError } = usePreferencesSync();
+  const preferencesStaleNotice = useOnboardingStore((s) => s.preferencesStaleNotice);
   const [draftAllergens, setDraftAllergens] = useState<string[]>(allergens);
   const [draftDietTags, setDraftDietTags] = useState<string[]>(dietTags);
   const [draftMealPreferences, setDraftMealPreferences] = useState<MealPreferences>(mealPreferences);
@@ -171,10 +169,7 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
 
   const [resetBusy, setResetBusy] = useState(false);
   const [resetMessage, setResetMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-  const [promoCode, setPromoCode] = useState('');
-  const [promoBusy, setPromoBusy] = useState(false);
-  const [promoMessage, setPromoMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [signOutNotice, setSignOutNotice] = useState<string | null>(null);
 
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [spiceRackOpen, setSpiceRackOpen] = useState(false);
@@ -240,13 +235,28 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
     onOpenPaywall?.();
   };
 
+  const shownPreferencesMessage =
+    preferencesMessage ?? (preferencesStaleNotice ? bg.settings.preferencesChangedElsewhere : null);
+
   const savePreferences = () => {
     setPreferencesMessage(null);
-    setAllergens(draftAllergens);
-    setDietTags(draftDietTags);
-    setMealPreferences(draftMealPreferences);
+    const current = useOnboardingStore.getState();
+    const canWrite = current.remoteReconciled && !current.preferencesLoadFailed;
+    if (canWrite) {
+      setAllergens(draftAllergens);
+      setDietTags(draftDietTags);
+      setMealPreferences(draftMealPreferences);
+    }
     void syncNow()
-      .then(() => setPreferencesMessage('Preferences saved.'))
+      .then((result) => {
+        if (result.outcome === 'saved') {
+          setPreferencesMessage(bg.settings.preferencesSaved);
+          return;
+        }
+        if (result.outcome === 'stale') {
+          setPreferencesMessage(result.message);
+        }
+      })
       .catch(() => undefined);
   };
 
@@ -257,23 +267,6 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
       .then(() => getBillingService().getPlanTier())
       .then(setPlanTier)
       .finally(() => setRestoring(false));
-  };
-
-  const handleRedeemPromo = () => {
-    const code = promoCode.trim();
-    if (!code) {
-      setPromoMessage({ type: 'error', text: bg.settings.promoCodeEmpty });
-      return;
-    }
-    setPromoBusy(true);
-    setPromoMessage(null);
-    void getBillingService()
-      .redeemPromoCode(code)
-      .then(() => setPromoMessage({ type: 'success', text: bg.settings.promoCodeSuccess }))
-      .catch((e: unknown) =>
-        setPromoMessage({ type: 'error', text: e instanceof Error ? e.message : bg.common.error }),
-      )
-      .finally(() => setPromoBusy(false));
   };
 
   const handleResetPassword = () => {
@@ -326,7 +319,6 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
                 loading={resetBusy}
                 disabled={resetBusy}
                 onPress={handleResetPassword}
-                style={{ borderWidth: 1, borderColor: palette.textMuted }}
               />
               {resetMessage ? (
                 <AppText
@@ -354,7 +346,6 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
               title={bg.settings.spiceRackOpen}
               variant="secondary"
               onPress={() => setSpiceRackOpen(true)}
-              style={{ borderWidth: 1, borderColor: palette.textMuted }}
             />
           </View>
         </Card>
@@ -431,7 +422,6 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
             title={bg.common.cancel}
             variant="secondary"
             disabled={isSyncing}
-            style={{ borderWidth: 1, borderColor: palette.textMuted }}
             onPress={() => {
               setDraftAllergens(allergens);
               setDraftDietTags(dietTags);
@@ -439,7 +429,19 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
               setPreferencesMessage(null);
             }}
           />
-          {preferencesMessage ? <AppText variant="caption" style={{ color: palette.success }}>{preferencesMessage}</AppText> : null}
+          {shownPreferencesMessage ? (
+            <AppText
+              variant="caption"
+              style={{
+                color:
+                  shownPreferencesMessage === bg.settings.preferencesChangedElsewhere
+                    ? palette.warningText
+                    : palette.success,
+              }}
+            >
+              {shownPreferencesMessage}
+            </AppText>
+          ) : null}
           {preferencesError ? (
             <AppText variant="caption" style={{ color: palette.danger }}>
               {preferencesError instanceof Error ? preferencesError.message : bg.common.error}
@@ -476,49 +478,8 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
           title={restoring ? bg.paywall.restoring : bg.settings.restore}
           variant="secondary"
           onPress={handleRestore}
-          style={{ borderWidth: 1, borderColor: palette.textMuted, marginTop: spacing.md }}
+          style={{ marginTop: spacing.md }}
         />
-
-        <Card style={{ marginTop: spacing.md }}>
-          <AppText variant="subtitle">{bg.settings.promoCodeTitle}</AppText>
-          <AppText variant="caption" style={{ marginTop: spacing.xs, marginBottom: spacing.sm }}>
-            {bg.settings.promoCodeHint}
-          </AppText>
-          <View style={styles.promoRow}>
-            <View style={{ flex: 1 }}>
-              <Input
-                value={promoCode}
-                onChangeText={(v) => {
-                  setPromoCode(v);
-                  setPromoMessage(null);
-                }}
-                placeholder={bg.settings.promoCodePlaceholder}
-                autoCapitalize="characters"
-                autoCorrect={false}
-              />
-            </View>
-            <PrimaryButton
-              title={promoBusy ? bg.settings.promoCodeRedeeming : bg.settings.promoCodeRedeem}
-              variant="brass"
-              compact
-              loading={promoBusy}
-              disabled={!promoCode.trim() || promoBusy}
-              onPress={handleRedeemPromo}
-              style={styles.promoBtn}
-            />
-          </View>
-          {promoMessage ? (
-            <AppText
-              variant="caption"
-              style={{
-                marginTop: spacing.sm,
-                color: promoMessage.type === 'error' ? palette.danger : palette.success,
-              }}
-            >
-              {promoMessage.text}
-            </AppText>
-          ) : null}
-        </Card>
       </View>
 
       <View style={styles.section}>
@@ -554,6 +515,12 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
         ) : null}
       </View>
 
+      {signOutNotice ? (
+        <AppText variant="caption" style={{ color: palette.textMuted }}>
+          {signOutNotice}
+        </AppText>
+      ) : null}
+
       {user ? (
         <>
           <GroupedCard>
@@ -561,7 +528,11 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
               title={bg.settings.signOut}
               icon="log-out-outline"
               showChevron={false}
-              onPress={() => void signOut()}
+              onPress={() => {
+                void signOut().then((notice) => {
+                  if (notice) setSignOutNotice(notice);
+                });
+              }}
             />
           </GroupedCard>
 
@@ -635,8 +606,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  promoRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' },
-  promoBtn: { marginTop: 0 },
   passwordBlock: { marginTop: spacing.md, gap: spacing.sm },
   groupShadow: { borderRadius: radius.lg },
   group: {

@@ -10,6 +10,6 @@ export const SUBSCRIPTION_PRICES = {
     yearly: 65,
     currency: 'EUR' as const,
   },
-  /** Annual plan = 10× monthly (2 months free vs 12× monthly). */
-  yearlySavingsLabel: '~2 months free',
+  /** Annual plan is 10× monthly: 2 months free, which is 16.67% off and shown as 17%. */
+  yearlySavingsLabel: 'Save 17%',
 } as const;

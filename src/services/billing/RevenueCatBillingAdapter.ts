@@ -1,10 +1,11 @@
-import { Linking, Platform } from 'react-native';
+import { Platform } from 'react-native';
 
 import { getRevenueCatApiKey } from '@/shared/api/env';
 import { isExpoGo } from '@/shared/platform/expoRuntime';
 
 import {
   resolveSubscriptionDisplayPrices,
+  type StoreIntroPrice,
   type SubscriptionDisplayPrices,
 } from '@/shared/billing/displayPricing';
 
@@ -125,6 +126,11 @@ export class RevenueCatBillingAdapter implements BillingPort {
 
     if (!monthlyPkg || !yearlyPkg) return null;
 
+    const Purchases = await getPurchases();
+    const intro = Purchases
+      ? await eligibleMonthlyIntro(Purchases, monthlyPkg.product)
+      : null;
+
     return resolveSubscriptionDisplayPrices(
       {
         price: monthlyPkg.product.price,
@@ -136,6 +142,7 @@ export class RevenueCatBillingAdapter implements BillingPort {
         priceString: yearlyPkg.product.priceString,
         currencyCode: yearlyPkg.product.currencyCode,
       },
+      intro,
     );
   }
 
@@ -189,36 +196,6 @@ export class RevenueCatBillingAdapter implements BillingPort {
     return this.cachedTier;
   }
 
-  /**
-   * The RevenueCat React Native SDK has no native "redeem code" sheet, so the
-   * best available path is to hand off to the platform store's own
-   * redemption page. The user completes redemption there, then should return
-   * and tap Restore purchases so RevenueCat picks up the new entitlement.
-   */
-  async redeemPromoCode(code: string): Promise<void> {
-    if (isExpoGo()) {
-      throw new Error('Redeeming codes requires a development or production build (not Expo Go).');
-    }
-
-    const trimmed = code.trim();
-    if (!trimmed) {
-      throw new Error('Enter a code first.');
-    }
-
-    const url =
-      Platform.OS === 'ios'
-        ? `https://apps.apple.com/redeem?ctx=offercodes&code=${encodeURIComponent(trimmed)}`
-        : `https://play.google.com/redeem?code=${encodeURIComponent(trimmed)}`;
-
-    const canOpen = await Linking.canOpenURL(url);
-    if (!canOpen) {
-      throw new Error(
-        `Could not open the ${Platform.OS === 'ios' ? 'App Store' : 'Play Store'} redemption page. Redeem the code from the store app instead.`,
-      );
-    }
-    await Linking.openURL(url);
-  }
-
   private applyCustomerInfo(info: CustomerInfo): void {
     const previousTier = this.cachedTier;
     const entitlement = info.entitlements.active[PREMIUM_ENTITLEMENT];
@@ -247,6 +224,60 @@ export class RevenueCatBillingAdapter implements BillingPort {
       this.cachedTier = 'free';
     }
   }
+}
+
+/**
+ * iOS reports introPrice even after the user has already used the trial.
+ * Android always returns an unknown eligibility status; Play only attaches
+ * introPrice when that user can still buy the offer.
+ */
+async function eligibleMonthlyIntro(
+  Purchases: PurchasesModule['default'],
+  product: {
+    identifier: string;
+    introPrice: {
+      price: number;
+      priceString: string;
+      periodUnit: string;
+      periodNumberOfUnits: number;
+      cycles: number;
+    } | null;
+  },
+): Promise<StoreIntroPrice | null> {
+  const intro = toStoreIntroPrice(product.introPrice);
+  if (!intro || Platform.OS !== 'ios') return intro;
+
+  try {
+    const eligibility = await Purchases.checkTrialOrIntroductoryPriceEligibility([product.identifier]);
+    const status = eligibility[product.identifier]?.status;
+    if (status === Purchases.INTRO_ELIGIBILITY_STATUS.INTRO_ELIGIBILITY_STATUS_ELIGIBLE) {
+      return intro;
+    }
+  } catch (error) {
+    if (__DEV__) {
+      console.warn('[billing] Intro eligibility check failed', error);
+    }
+  }
+  return null;
+}
+
+function toStoreIntroPrice(
+  intro: {
+    price: number;
+    priceString: string;
+    periodUnit: string;
+    periodNumberOfUnits: number;
+    cycles: number;
+  } | null,
+): StoreIntroPrice | null {
+  if (!intro) return null;
+  return {
+    price: intro.price,
+    priceString: intro.priceString,
+    periodUnit: intro.periodUnit,
+    periodNumberOfUnits: intro.periodNumberOfUnits,
+    cycles: intro.cycles,
+  };
 }
 
 export function getBillingPlatformLabel(): string {

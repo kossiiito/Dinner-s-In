@@ -43,8 +43,8 @@ export function HeroCard({ ctaLabel, onPress }: Props) {
           },
         ]}
       >
-        <Ionicons name="sparkles" size={16} color={palette.primary} />
-        <AppText style={[styles.ctaText, { color: palette.primary }]}>{ctaLabel}</AppText>
+        <Ionicons name="sparkles" size={16} color={palette.brassDark} />
+        <AppText style={[styles.ctaText, { color: palette.brassDark }]}>{ctaLabel}</AppText>
       </Pressable>
     </LinearGradient>
   );

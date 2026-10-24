@@ -42,7 +42,7 @@ export function OnboardingDoneScreen({ navigation }: Props) {
       centerContent
     >
       <OnboardingHero size={160} />
-      <AppText variant="title" style={styles.center}>
+      <AppText variant="title" style={[styles.center, { color: palette.brassText }]}>
         {title}
       </AppText>
       <Card>

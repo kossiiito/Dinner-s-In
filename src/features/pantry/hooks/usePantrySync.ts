@@ -1,16 +1,111 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { formatSupabaseNetworkError, getSupabase } from '@/shared/api/supabase';
+import { bg } from '@/shared/i18n/strings';
 
-import { usePantryStore, type PantryItem } from '../state/pantryStore';
+import {
+  mergePantryQuantity,
+  pantryNameKey,
+  usePantryStore,
+  type PantryItem,
+  type PantryTombstone,
+} from '../state/pantryStore';
 
 const SUPABASE_ID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const PANTRY_SYNC_NOT_READY = 'Pantry sync has not finished. This item is saved on this device.';
+
 function isSupabaseId(id: string): boolean {
   return SUPABASE_ID_RE.test(id);
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return Boolean(error && typeof error === 'object' && (error as { code?: unknown }).code === '23505');
+}
+
+/** ILIKE wildcards. A literal percent or underscore in a product name must not widen the match. */
+function escapeIlikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+}
+
+function collapsePantryByName(items: PantryItem[]): { items: PantryItem[]; mergedIds: Set<string> } {
+  const next: PantryItem[] = [];
+  const indexByKey = new Map<string, number>();
+  const mergedIds = new Set<string>();
+
+  for (const item of items) {
+    const key = pantryNameKey(item.name);
+    if (!key) {
+      next.push(item);
+      continue;
+    }
+
+    const index = indexByKey.get(key);
+    if (index == null) {
+      indexByKey.set(key, next.length);
+      next.push(item);
+      continue;
+    }
+
+    const existing = next[index];
+    const keeper = isSupabaseId(item.id) && !isSupabaseId(existing.id) ? item : existing;
+    const incoming = keeper === item ? existing : item;
+    const quantity = mergePantryQuantity(keeper, incoming);
+    next[index] = {
+      ...keeper,
+      quantity: quantity.quantity,
+      unit: quantity.unit,
+    };
+    if (keeper !== existing) mergedIds.delete(existing.id);
+    mergedIds.add(keeper.id);
+  }
+
+  return { items: next, mergedIds };
+}
+
+function collapsePantryIds(
+  items: PantryItem[],
+  replacements: Map<string, string>,
+  mergedQuantities: Map<string, Pick<PantryItem, 'quantity' | 'unit'>>,
+): PantryItem[] {
+  const seen = new Map<string, number>();
+  const next: PantryItem[] = [];
+  for (const item of items) {
+    const remoteId = replacements.get(item.id);
+    const mergedQuantity = mergedQuantities.get(item.id);
+    let updated = remoteId ? { ...item, id: remoteId } : item;
+    if (mergedQuantity) {
+      updated = { ...updated, quantity: mergedQuantity.quantity, unit: mergedQuantity.unit };
+    }
+
+    const index = seen.get(updated.id);
+    if (index == null) {
+      seen.set(updated.id, next.length);
+      next.push(updated);
+      continue;
+    }
+
+    const existing = next[index];
+    if (mergedQuantity) {
+      next[index] = {
+        ...existing,
+        quantity: mergedQuantity.quantity,
+        unit: mergedQuantity.unit,
+      };
+      continue;
+    }
+
+    const quantity = mergePantryQuantity(existing, updated);
+    next[index] = {
+      ...existing,
+      quantity: quantity.quantity,
+      unit: quantity.unit,
+    };
+  }
+  return next;
 }
 
 export function usePantryRemoteList(userId?: string) {
@@ -27,22 +122,13 @@ export function usePantryRemoteList(userId?: string) {
   });
 }
 
-async function deletePantryItemFromCloud(userId: string, item: PantryItem): Promise<void> {
+async function deletePantryItemById(userId: string, id: string): Promise<void> {
+  if (!isSupabaseId(id)) return;
   const sb = getSupabase();
-
-  if (isSupabaseId(item.id)) {
-    const { error } = await sb.from('pantry_items').delete().eq('id', item.id).eq('user_id', userId);
-    if (error) throw error;
-    if (__DEV__) {
-      console.debug('[pantry-sync] cloud delete success (by id)', { id: item.id, name: item.name });
-    }
-    return;
-  }
-
-  const { error } = await sb.from('pantry_items').delete().eq('user_id', userId).eq('name', item.name);
+  const { error } = await sb.from('pantry_items').delete().eq('id', id).eq('user_id', userId);
   if (error) throw error;
   if (__DEV__) {
-    console.debug('[pantry-sync] cloud delete success (by name)', { name: item.name });
+    console.debug('[pantry-sync] cloud delete success (by id)', { id });
   }
 }
 
@@ -83,17 +169,66 @@ function mapRemoteRow(row: Record<string, unknown>): PantryItem {
   };
 }
 
-async function upsertPantryItem(userId: string, item: PantryItem): Promise<string> {
-  const sb = getSupabase();
-  const { data: existing } = await sb
-    .from('pantry_items')
-    .select('id')
-    .eq('user_id', userId)
-    .eq('name', item.name)
-    .maybeSingle();
+/**
+ * Remote rows stay, with their ids and dates. A local add that still has no
+ * Supabase id and the same name is summed into that row. Other local rows
+ * stay. Tombstoned ids stay out. A local row that already has a cloud id is
+ * replaced by the remote copy of that id.
+ * `quantityChangedIds` still hold the pre-add amount on the server.
+ */
+function mergePulledPantry(
+  remote: PantryItem[],
+  local: PantryItem[],
+  tombstones: PantryTombstone[],
+): { items: PantryItem[]; quantityChangedIds: string[] } {
+  const blocked = new Set(tombstones.map((entry) => entry.id));
+  const remoteKept = remote.filter((item) => !blocked.has(item.id));
+  const pending = local.filter((item) => !isSupabaseId(item.id) && !blocked.has(item.id));
+  const collapsed = collapsePantryByName([...remoteKept, ...pending]);
+  const quantityChangedIds = [...collapsed.mergedIds].filter((id) => isSupabaseId(id));
+  return { items: collapsed.items, quantityChangedIds };
+}
 
+type PantryUpsertResult = {
+  id: string;
+  /** Cloud total after a 23505 conflict. Absent when the local row was written as-is. */
+  mergedQuantity?: Pick<PantryItem, 'quantity' | 'unit'>;
+};
+
+function remoteQuantity(row: { quantity?: unknown; unit?: unknown }): Pick<PantryItem, 'quantity' | 'unit'> {
+  return {
+    quantity: row.quantity == null ? undefined : Number(row.quantity),
+    unit: typeof row.unit === 'string' ? row.unit : undefined,
+  };
+}
+
+async function readPantryByName(userId: string, name: string) {
+  const sb = getSupabase();
+  const { data, error } = await sb
+    .from('pantry_items')
+    .select('id, quantity, unit')
+    .eq('user_id', userId)
+    .ilike('name', escapeIlikePattern(pantryNameKey(name)))
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+async function upsertPantryItem(userId: string, item: PantryItem): Promise<PantryUpsertResult> {
+  const sb = getSupabase();
   const fields = pantryCloudFields(item);
 
+  if (isSupabaseId(item.id)) {
+    const { error } = await sb
+      .from('pantry_items')
+      .update({ name: item.name, ...fields })
+      .eq('id', item.id)
+      .eq('user_id', userId);
+    if (error) throw error;
+    return { id: item.id };
+  }
+
+  const existing = await readPantryByName(userId, item.name);
   if (existing?.id) {
     const { error } = await sb
       .from('pantry_items')
@@ -101,7 +236,7 @@ async function upsertPantryItem(userId: string, item: PantryItem): Promise<strin
       .eq('id', existing.id)
       .eq('user_id', userId);
     if (error) throw error;
-    return existing.id;
+    return { id: String(existing.id) };
   }
 
   const { data, error } = await sb
@@ -113,58 +248,181 @@ async function upsertPantryItem(userId: string, item: PantryItem): Promise<strin
     })
     .select('id')
     .single();
+
+  if (error && isUniqueViolation(error)) {
+    const conflict = await readPantryByName(userId, item.name);
+    if (!conflict?.id) throw error;
+    const merged = mergePantryQuantity(remoteQuantity(conflict), item);
+    const { error: updateError } = await sb
+      .from('pantry_items')
+      .update({
+        quantity: merged.quantity ?? null,
+        unit: merged.unit ?? null,
+      })
+      .eq('id', conflict.id)
+      .eq('user_id', userId);
+    if (updateError) throw updateError;
+    return { id: String(conflict.id), mergedQuantity: merged };
+  }
+
   if (error) throw error;
-  return data.id;
+  return { id: data.id };
 }
 
-async function syncRemoteDeletions(userId: string, localItems: PantryItem[]): Promise<void> {
+type PullStatus = 'pending' | 'success' | 'error' | 'dropped';
+
+type PullSession = {
+  userId: string;
+  generation: number;
+  status: PullStatus;
+  error: unknown;
+  promise: Promise<void>;
+};
+
+let pullSerial = 0;
+let pullSession: PullSession | null = null;
+/** Cloud rows that absorbed a local add during pull and still need that total saved. */
+const foldedCloudIds = new Set<string>();
+
+export function resetPantrySyncSessionForTests(): void {
+  pullSerial += 1;
+  pullSession = null;
+  foldedCloudIds.clear();
+}
+
+function pullIsStale(serial: number, generation: number): boolean {
+  return serial !== pullSerial || usePantryStore.getState().syncGeneration !== generation;
+}
+
+async function pullPantryForUser(userId: string, generation: number): Promise<boolean> {
+  const serial = ++pullSerial;
   const sb = getSupabase();
-  const { data: remoteRows, error } = await sb
-    .from('pantry_items')
-    .select('id, name')
-    .eq('user_id', userId);
-  if (error) throw error;
-
-  const localIds = new Set(localItems.filter((item) => isSupabaseId(item.id)).map((item) => item.id));
-  const localNames = new Set(localItems.map((item) => item.name.toLowerCase()));
-
-  for (const row of remoteRows ?? []) {
-    const stillLocal =
-      localIds.has(row.id) || localNames.has(String(row.name).toLowerCase());
-    if (!stillLocal) {
-      await deletePantryItemFromCloud(userId, { id: row.id, name: row.name });
-    }
+  try {
+    const { data, error } = await sb.from('pantry_items').select('*').eq('user_id', userId).order('name');
+    if (pullIsStale(serial, generation)) return false;
+    if (error) throw error;
+    const mapped = (data ?? []).map((row) => mapRemoteRow(row as Record<string, unknown>));
+    usePantryStore.setState((state) => {
+      if (state.syncGeneration !== generation) return {};
+      const merged = mergePulledPantry(mapped, state.items, state.tombstones ?? []);
+      for (const id of merged.quantityChangedIds) foldedCloudIds.add(id);
+      return {
+        items: merged.items,
+        pullReadyUserId: userId,
+      };
+    });
+    return (
+      usePantryStore.getState().pullReadyUserId === userId &&
+      usePantryStore.getState().syncGeneration === generation
+    );
+  } catch (error) {
+    if (pullIsStale(serial, generation)) return false;
+    throw error;
   }
+}
+
+function startPull(userId: string): Promise<void> {
+  const generation = usePantryStore.getState().syncGeneration;
+  if (
+    pullSession?.userId === userId &&
+    pullSession.generation === generation &&
+    pullSession.status === 'pending'
+  ) {
+    return pullSession.promise;
+  }
+  if (
+    pullSession?.userId === userId &&
+    pullSession.generation === generation &&
+    pullSession.status === 'error'
+  ) {
+    return Promise.reject(pullSession.error ?? new Error(PANTRY_SYNC_NOT_READY));
+  }
+  if (usePantryStore.getState().pullReadyUserId === userId) return Promise.resolve();
+
+  const session: PullSession = {
+    userId,
+    generation,
+    status: 'pending',
+    error: null,
+    promise: Promise.resolve(),
+  };
+  pullSession = session;
+  session.promise = pullPantryForUser(userId, generation).then(
+    (applied) => {
+      session.status = applied ? 'success' : 'dropped';
+    },
+    (error: unknown) => {
+      session.status = 'error';
+      session.error = error;
+      throw error;
+    },
+  );
+  return session.promise;
+}
+
+async function awaitReadyPull(userId: string): Promise<boolean> {
+  const generation = usePantryStore.getState().syncGeneration;
+  await startPull(userId);
+  if (usePantryStore.getState().pullReadyUserId === userId) return true;
+  if (usePantryStore.getState().syncGeneration !== generation) {
+    await startPull(userId);
+  }
+  return usePantryStore.getState().pullReadyUserId === userId;
+}
+
+/** Deletes only ids the user already asked to remove. Missing local rows are not a delete signal. */
+async function syncRemoteDeletions(userId: string): Promise<void> {
+  const pending = [...(usePantryStore.getState().tombstones ?? [])];
+  for (const tombstone of pending) {
+    await deletePantryItemById(userId, tombstone.id);
+    usePantryStore.setState((state) => ({
+      tombstones: (state.tombstones ?? []).filter((entry) => entry.id !== tombstone.id),
+    }));
+  }
+}
+
+async function upsertUnsyncedItems(userId: string): Promise<void> {
+  const collapsed = collapsePantryByName(usePantryStore.getState().items);
+  const replacements = new Map<string, string>();
+  const mergedQuantities = new Map<string, Pick<PantryItem, 'quantity' | 'unit'>>();
+  for (const item of collapsed.items) {
+    const folded = foldedCloudIds.has(item.id);
+    if (isSupabaseId(item.id) && !collapsed.mergedIds.has(item.id) && !folded) continue;
+    const result = await upsertPantryItem(userId, item);
+    foldedCloudIds.delete(item.id);
+    if (result.id !== item.id) replacements.set(item.id, result.id);
+    if (result.mergedQuantity) mergedQuantities.set(item.id, result.mergedQuantity);
+  }
+  usePantryStore.setState((state) => {
+    const named = collapsePantryByName(state.items).items;
+    const items = collapsePantryIds(named, replacements, mergedQuantities);
+    const changed =
+      items.length !== state.items.length ||
+      items.some((item, index) => item !== state.items[index]);
+    return changed ? { items } : {};
+  });
 }
 
 export function usePantrySyncController() {
   const { userId } = useAuthSession();
   const items = usePantryStore((s) => s.items);
+  const syncGeneration = usePantryStore((s) => s.syncGeneration);
   const addItem = usePantryStore((s) => s.addItem);
   const updateItem = usePantryStore((s) => s.updateItem);
   const removeItem = usePantryStore((s) => s.removeItem);
   const restoreItem = usePantryStore((s) => s.restoreItem);
-  const setItems = useCallback((remoteItems: PantryItem[]) => {
-    usePantryStore.setState({ items: remoteItems });
-  }, []);
   const qc = useQueryClient();
   const remote = usePantryRemoteList(userId);
   const [lastError, setLastError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
 
   const pullMutation = useMutation({
-    mutationFn: async () => {
-      if (!userId) throw new Error('Sign in to sync your pantry');
-      const sb = getSupabase();
-      const { data, error } = await sb.from('pantry_items').select('*').eq('user_id', userId).order('name');
-      if (error) throw error;
-      const mapped: PantryItem[] = (data ?? []).map((row) =>
-        mapRemoteRow(row as Record<string, unknown>),
-      );
-      setItems(mapped);
-      return mapped;
+    mutationFn: async (nextUserId: string) => {
+      await startPull(nextUserId);
+      return usePantryStore.getState().pullReadyUserId === nextUserId;
     },
-    onSuccess: () => {
+    onSuccess: (applied) => {
+      if (!applied || !userId) return;
       setLastError(null);
       setLastSyncedAt(new Date());
       void qc.invalidateQueries({ queryKey: ['pantry', userId] });
@@ -177,22 +435,10 @@ export function usePantrySyncController() {
   const syncMutation = useMutation({
     mutationFn: async () => {
       if (!userId) throw new Error('Sign in to sync your pantry');
-      // Read the freshest items directly from the store rather than the
-      // render-scoped `items` closure: this mutation can be triggered
-      // synchronously right after a local add/remove, before React has
-      // re-rendered with the updated list.
-      const currentItems = usePantryStore.getState().items;
-      await syncRemoteDeletions(userId, currentItems);
-
-      const updatedItems: PantryItem[] = [];
-      for (const item of currentItems) {
-        const remoteId = await upsertPantryItem(userId, item);
-        updatedItems.push(remoteId === item.id ? item : { ...item, id: remoteId });
-      }
-
-      if (updatedItems.some((item, index) => item.id !== currentItems[index]?.id)) {
-        setItems(updatedItems);
-      }
+      const ready = await awaitReadyPull(userId);
+      if (!ready) throw new Error(PANTRY_SYNC_NOT_READY);
+      await syncRemoteDeletions(userId);
+      await upsertUnsyncedItems(userId);
     },
     onSuccess: () => {
       setLastError(null);
@@ -209,13 +455,35 @@ export function usePantrySyncController() {
   }, [syncMutation]);
 
   const pullRemote = useCallback(async () => {
-    await pullMutation.mutateAsync();
-  }, [pullMutation]);
+    if (!userId) throw new Error('Sign in to sync your pantry');
+    const generation = usePantryStore.getState().syncGeneration;
+    if (
+      pullSession?.userId === userId &&
+      pullSession.generation === generation &&
+      pullSession.status === 'error'
+    ) {
+      pullSession = null;
+    }
+    usePantryStore.setState({ pullReadyUserId: null });
+    await startPull(userId);
+  }, [userId]);
 
   const addItemAndSync = useCallback(
     async (item: Omit<PantryItem, 'id'>) => {
       addItem(item);
       if (!userId) return;
+      if (usePantryStore.getState().pullReadyUserId === userId) {
+        await syncMutation.mutateAsync();
+        return;
+      }
+      setLastError(PANTRY_SYNC_NOT_READY);
+      try {
+        const ready = await awaitReadyPull(userId);
+        if (!ready) return;
+      } catch (error: unknown) {
+        setLastError(formatSupabaseNetworkError(error));
+        return;
+      }
       await syncMutation.mutateAsync();
     },
     [addItem, userId, syncMutation],
@@ -232,9 +500,8 @@ export function usePantrySyncController() {
 
       try {
         if (isSupabaseId(id)) {
-          // Update the existing remote row directly by id — the shared
-          // upsertPantryItem() below looks rows up *by name*, which would
-          // create a duplicate row instead of renaming this one.
+          // Update this remote row by id. Looking the new name up would match the
+          // other product and overwrite it.
           const updated: PantryItem = { ...previous, ...patch };
           const sb = getSupabase();
           const { error } = await sb
@@ -254,7 +521,9 @@ export function usePantrySyncController() {
       } catch (err) {
         const { id: _discard, ...previousPatch } = previous;
         updateItem(id, previousPatch);
-        const message = formatSupabaseNetworkError(err);
+        const message = isUniqueViolation(err)
+          ? bg.pantry.renameConflict
+          : formatSupabaseNetworkError(err);
         setLastError(message);
         throw err;
       }
@@ -267,17 +536,25 @@ export function usePantrySyncController() {
       const item = usePantryStore.getState().items.find((entry) => entry.id === id);
       if (!item) return;
 
+      const syncRemote = Boolean(userId) && isSupabaseId(item.id);
+      if (syncRemote) {
+        usePantryStore.getState().addTombstone({ id: item.id, name: item.name });
+      }
       removeItem(id);
 
-      if (!userId) return;
+      if (!syncRemote || !userId) return;
 
       try {
-        await deletePantryItemFromCloud(userId, item);
+        await deletePantryItemById(userId, item.id);
+        usePantryStore.getState().removeTombstone(item.id);
         setLastError(null);
         setLastSyncedAt(new Date());
         void qc.invalidateQueries({ queryKey: ['pantry', userId] });
       } catch (err) {
         restoreItem(item);
+        // The delete did not succeed and the item is back, so do not retry it.
+        // A crash after the tombstone write still retries on the next sync.
+        usePantryStore.getState().removeTombstone(item.id);
         const message = formatSupabaseNetworkError(err);
         if (__DEV__) {
           console.debug('[pantry-sync] cloud delete failed', {
@@ -293,11 +570,13 @@ export function usePantrySyncController() {
     [userId, qc, removeItem, restoreItem],
   );
 
+  const pullAsyncRef = useRef(pullMutation.mutateAsync);
+  pullAsyncRef.current = pullMutation.mutateAsync;
+
   useEffect(() => {
-    if (userId && remote.data && remote.data.length > 0 && items.every((i) => i.id.length < 12)) {
-      void pullRemote().catch(() => undefined);
-    }
-  }, [userId, remote.data?.length]);
+    if (!userId) return;
+    void pullAsyncRef.current(userId).catch(() => undefined);
+  }, [userId, syncGeneration]);
 
   return {
     items,

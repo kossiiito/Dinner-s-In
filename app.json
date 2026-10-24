@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "MealBuddy",
+    "name": "Dinner's In",
     "slug": "cooking-assistant",
     "scheme": "cookingassistant",
     "version": "1.0.0",
@@ -85,8 +85,8 @@
       [
         "react-native-google-mobile-ads",
         {
-          "androidAppId": "ca-app-pub-3940256099942544~3347511713",
-          "iosAppId": "ca-app-pub-3940256099942544~1458002511"
+          "androidAppId": "ca-app-pub-8545107905589191~4189983797",
+          "iosAppId": "ca-app-pub-8545107905589191~7366811473"
         }
       ],
       "expo-font",

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
-import { canonicalGoals, goalsAreCustomized } from '@/features/onboarding/goals';
+import { canonicalGoals } from '@/features/onboarding/goals';
 import {
-  DEFAULT_MEAL_PREFERENCES,
   normalizeStoredPreferences,
   storedPreferencesDiffer,
   type MealPreferences,
@@ -20,6 +19,18 @@ type PreferencesRow = {
   updated_at: string | null;
 };
 
+type PreferencesBundle = {
+  onboardingCompletedAt: string | null;
+  saved: PreferencesRow | null;
+};
+
+export type PreferencesReconcileResult = {
+  status: 'ready' | 'needs_onboarding';
+  stale: boolean;
+};
+
+const PREFERENCE_COLUMNS = 'diet_tags, allergens, household_size, prefs_json, updated_at';
+
 function stringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
@@ -35,56 +46,141 @@ function applyNormalizedPreferences(
   };
 }
 
-function timestampMs(value: string | null | undefined): number | null {
-  if (!value) return null;
-  const ms = Date.parse(value);
-  return Number.isNaN(ms) ? null : ms;
-}
-
-function hasUnsyncedLocalPreferences(local: {
-  prefsSynced: boolean;
-  allergens: string[];
-  dietTags: string[];
-  spiceRack: string[];
-  goals: string[];
-  householdSize: number;
-  mealPreferences: MealPreferences;
-}): boolean {
-  if (local.prefsSynced) return false;
-  if (local.spiceRack.length > 0 || local.allergens.length > 0 || local.dietTags.length > 0) return true;
-  if (local.householdSize !== 2) return true;
-  if (goalsAreCustomized(local.goals)) return true;
-  return JSON.stringify(local.mealPreferences) !== JSON.stringify(DEFAULT_MEAL_PREFERENCES);
+function serverVersion(value: string | null | undefined): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
 /**
- * Local spice rack, allergens, and other unsaved edits win over a remote row.
- * A newer local updatedAt also wins so a fetch cannot roll back an edit that
- * already landed in storage but has not been acknowledged by the server.
+ * Dirty local edits win only when they were based on the row we just read.
+ * A missing or different base means another device moved the row.
  */
 function localEditsWin(
-  local: {
-    isDirty: boolean;
-    prefsSynced: boolean;
-    updatedAt: string | null;
-    ownerUserId: string | null;
-    allergens: string[];
-    dietTags: string[];
-    spiceRack: string[];
-    goals: string[];
-    householdSize: number;
-    mealPreferences: MealPreferences;
-  },
+  local: { isDirty: boolean; ownerUserId: string | null; remoteUpdatedAt: string | null },
   userId: string,
   remoteUpdatedAt: string | null,
 ): boolean {
+  if (!local.isDirty) return false;
   if (local.ownerUserId && local.ownerUserId !== userId) return false;
-  if (local.isDirty) return true;
-  const localMs = timestampMs(local.updatedAt);
-  const remoteMs = timestampMs(remoteUpdatedAt);
-  if (localMs != null && remoteMs != null && localMs > remoteMs) return true;
-  if (!local.prefsSynced && (local.ownerUserId === userId || hasUnsyncedLocalPreferences(local))) return true;
-  return false;
+  if (!remoteUpdatedAt) return false;
+  return local.remoteUpdatedAt === remoteUpdatedAt;
+}
+
+export function markPreferencesLoadFailed(): void {
+  useOnboardingStore.setState({
+    preferencesLoadFailed: true,
+    remoteReconciled: false,
+  });
+}
+
+function commitRemoteRow(
+  userId: string,
+  saved: PreferencesRow,
+  replaceLocal: boolean,
+): void {
+  const json = saved.prefs_json ?? {};
+  const normalized = applyNormalizedPreferences(
+    stringArray(saved.diet_tags),
+    json.meal_preferences,
+    saved.household_size ?? 2,
+  );
+  const remoteUpdatedAt = serverVersion(saved.updated_at);
+  useOnboardingStore.setState({
+    dietTags: normalized.dietTags,
+    allergens: stringArray(saved.allergens),
+    householdSize: normalized.householdSize,
+    goals: canonicalGoals(json.goals),
+    mealPreferences: normalized.mealPreferences,
+    spiceRack: knownSpiceIds(stringArray(json.spice_rack)),
+    completed: true,
+    prefsSynced: replaceLocal ? true : !normalized.changed,
+    isDirty: replaceLocal ? false : normalized.changed,
+    updatedAt: !replaceLocal && normalized.changed ? new Date().toISOString() : remoteUpdatedAt,
+    remoteUpdatedAt,
+    ownerUserId: userId,
+    remoteReconciled: true,
+    preferencesLoadFailed: false,
+    preferencesStaleNotice: replaceLocal,
+  });
+}
+
+/** Fetches the profile flag and preferences row. Does not touch the store. */
+export async function fetchPreferencesBundle(userId: string): Promise<PreferencesBundle> {
+  const sb = getSupabase();
+  const [{ data: profile, error: profileError }, { data: saved, error: preferencesError }] = await Promise.all([
+    sb.from('profiles').select('onboarding_completed_at').eq('id', userId).maybeSingle<{ onboarding_completed_at: string | null }>(),
+    sb.from('preferences').select(PREFERENCE_COLUMNS).eq('user_id', userId).maybeSingle<PreferencesRow>(),
+  ]);
+  if (profileError) throw profileError;
+  if (preferencesError) throw preferencesError;
+  return { onboardingCompletedAt: profile?.onboarding_completed_at ?? null, saved };
+}
+
+/**
+ * Applies a fetched bundle. Dirty local data is kept only when its base equals
+ * the server `updated_at`. Otherwise the server row becomes the new base and
+ * nothing is merged back.
+ */
+export function applyPreferencesBundle(userId: string, bundle: PreferencesBundle): PreferencesReconcileResult {
+  const saved = bundle.saved;
+  const nextStatus = bundle.onboardingCompletedAt || saved ? 'ready' : 'needs_onboarding';
+  const local = useOnboardingStore.getState();
+
+  if (!saved) {
+    const pushUnsynced = local.completed && !local.prefsSynced && !local.hydrationFailed;
+    useOnboardingStore.setState({
+      ownerUserId: userId,
+      remoteReconciled: true,
+      preferencesLoadFailed: false,
+      preferencesStaleNotice: false,
+      remoteUpdatedAt: null,
+      ...(pushUnsynced ? { isDirty: true, updatedAt: local.updatedAt ?? new Date().toISOString() } : {}),
+    });
+    return { status: nextStatus, stale: false };
+  }
+
+  const remoteUpdatedAt = serverVersion(saved.updated_at);
+  const sameOwner = !local.ownerUserId || local.ownerUserId === userId;
+  const stale = sameOwner && local.isDirty && !localEditsWin(local, userId, remoteUpdatedAt);
+
+  if (!stale && localEditsWin(local, userId, remoteUpdatedAt)) {
+    const normalized = applyNormalizedPreferences(local.dietTags, local.mealPreferences, local.householdSize);
+    useOnboardingStore.setState({
+      dietTags: normalized.dietTags,
+      mealPreferences: normalized.mealPreferences,
+      householdSize: normalized.householdSize,
+      isDirty: true,
+      prefsSynced: false,
+      ownerUserId: userId,
+      remoteReconciled: true,
+      preferencesLoadFailed: false,
+      preferencesStaleNotice: false,
+      remoteUpdatedAt,
+      ...(nextStatus === 'ready' ? { completed: true } : {}),
+    });
+    return { status: nextStatus, stale: false };
+  }
+
+  commitRemoteRow(userId, saved, stale);
+  return { status: nextStatus, stale };
+}
+
+export async function reconcilePreferences(userId: string): Promise<PreferencesReconcileResult> {
+  const bundle = await fetchPreferencesBundle(userId);
+  return applyPreferencesBundle(userId, bundle);
+}
+
+/** Loads the current row after a rejected write and stores it as the new base. */
+export async function adoptRemotePreferences(userId: string): Promise<boolean> {
+  const sb = getSupabase();
+  const { data, error } = await sb
+    .from('preferences')
+    .select(PREFERENCE_COLUMNS)
+    .eq('user_id', userId)
+    .maybeSingle<PreferencesRow>();
+  if (error) throw error;
+  if (!data) return false;
+  commitRemoteRow(userId, data, true);
+  return true;
 }
 
 /**
@@ -117,7 +213,11 @@ export function useAuthenticatedPreferences() {
   useEffect(() => {
     if (!userId) {
       setStatus('idle');
-      useOnboardingStore.setState({ preferencesLoadFailed: false });
+      useOnboardingStore.setState({
+        preferencesLoadFailed: false,
+        remoteReconciled: false,
+        preferencesStaleNotice: false,
+      });
       return;
     }
     if (!hasHydrated) return;
@@ -127,83 +227,15 @@ export function useAuthenticatedPreferences() {
 
     void (async () => {
       try {
-        const sb = getSupabase();
-        const [{ data: profile, error: profileError }, { data: saved, error: preferencesError }] =
-          await Promise.all([
-            sb.from('profiles').select('onboarding_completed_at').eq('id', userId).maybeSingle(),
-            sb
-              .from('preferences')
-              .select('diet_tags, allergens, household_size, prefs_json, updated_at')
-              .eq('user_id', userId)
-              .maybeSingle<PreferencesRow>(),
-          ]);
-        if (profileError) throw profileError;
-        if (preferencesError) throw preferencesError;
+        const bundle = await fetchPreferencesBundle(userId);
         if (cancelled) return;
-
-        useOnboardingStore.setState({ preferencesLoadFailed: false });
-        const nextStatus = profile?.onboarding_completed_at || saved ? 'ready' : 'needs_onboarding';
-        const local = useOnboardingStore.getState();
-
-        if (saved && localEditsWin(local, userId, saved.updated_at)) {
-          const normalized = applyNormalizedPreferences(local.dietTags, local.mealPreferences, local.householdSize);
-          useOnboardingStore.setState({
-            dietTags: normalized.dietTags,
-            mealPreferences: normalized.mealPreferences,
-            householdSize: normalized.householdSize,
-            isDirty: true,
-            prefsSynced: false,
-            ownerUserId: userId,
-            remoteReconciled: true,
-            updatedAt: local.updatedAt ?? new Date().toISOString(),
-            ...(nextStatus === 'ready' ? { completed: true } : {}),
-          });
-          setStatus(nextStatus);
-          return;
-        }
-
-        if (saved) {
-          const json = saved.prefs_json ?? {};
-          const normalized = applyNormalizedPreferences(
-            stringArray(saved.diet_tags),
-            json.meal_preferences,
-            saved.household_size ?? 2,
-          );
-          useOnboardingStore.setState({
-            dietTags: normalized.dietTags,
-            allergens: stringArray(saved.allergens),
-            householdSize: normalized.householdSize,
-            goals: canonicalGoals(json.goals),
-            mealPreferences: normalized.mealPreferences,
-            spiceRack: knownSpiceIds(stringArray(json.spice_rack)),
-            completed: true,
-            prefsSynced: !normalized.changed,
-            isDirty: normalized.changed,
-            updatedAt: normalized.changed ? new Date().toISOString() : saved.updated_at,
-            ownerUserId: userId,
-            remoteReconciled: true,
-          });
-        } else if (local.completed && !local.prefsSynced && !local.hydrationFailed) {
-          useOnboardingStore.setState({
-            isDirty: true,
-            ownerUserId: userId,
-            remoteReconciled: true,
-            updatedAt: local.updatedAt ?? new Date().toISOString(),
-          });
-        } else {
-          useOnboardingStore.setState({ ownerUserId: userId, remoteReconciled: true });
-        }
-
-        setStatus(nextStatus);
+        const result = applyPreferencesBundle(userId, bundle);
+        if (cancelled) return;
+        setStatus(result.status);
       } catch (error) {
         if (!cancelled) {
           console.warn('[preferences-load]', formatSupabaseNetworkError(error));
-          const local = useOnboardingStore.getState();
-          useOnboardingStore.setState({
-            preferencesLoadFailed: true,
-            remoteReconciled: true,
-            ...(local.isDirty ? { prefsSynced: false, ownerUserId: userId } : {}),
-          });
+          markPreferencesLoadFailed();
           setStatus('error');
         }
       }

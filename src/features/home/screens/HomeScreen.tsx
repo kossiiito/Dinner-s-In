@@ -19,7 +19,6 @@ import { usePantryStore } from '@/features/pantry/state/pantryStore';
 import { trackEvent } from '@/shared/analytics/track';
 import { bg } from '@/shared/i18n/strings';
 import { spacing } from '@/shared/theme/spacing';
-import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
 
@@ -33,7 +32,6 @@ function getLocalDateString(date: Date): string {
 }
 
 export function HomeScreen({ navigation }: Props) {
-  const { palette } = useAppTheme();
   const items = usePantryStore((s) => s.items);
   const gettingStartedProgress = useGettingStartedStore((s) =>
     s.currentUserId ? s.progressByUser[s.currentUserId] : undefined,
@@ -173,7 +171,6 @@ export function HomeScreen({ navigation }: Props) {
               trackEvent('home_scan_receipt');
               navigation.getParent()?.navigate('ReceiptScan');
             }}
-            style={{ borderWidth: 1, borderColor: palette.textMuted }}
           />
         )}
 
