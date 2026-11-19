@@ -51,3 +51,21 @@ coverage/
 
 # Supabase CLI temp
 supabase/.temp/
+
+# local seed ingest reports
+scripts/out/
+
+# promo video render artifacts (videos, stills, QA sheets, logs are never committed)
+*.mp4
+*.mov
+render.log
+qa_sheet*.jpg
+advertising/animation/*.log
+advertising/animation/frames/
+advertising/animation/stills/
+advertising/rendering/previews/
+advertising/rendering/style_frames/
+ad-media/out/
+ad-studio/out/
+__pycache__/
+*.pyc
