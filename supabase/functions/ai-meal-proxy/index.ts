@@ -39,6 +39,8 @@ import {
   runMeteredWork,
   type ReservationOutcome,
 } from '../_shared/quotaReservation.ts';
+import { scheduleRecipePoolShadow } from './recipePoolShadow.ts';
+import { isUserInPoolRollout, readMealSource, servePoolRecipe } from './recipePoolServe.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -581,6 +583,7 @@ async function replayStoredRecipe(
   pantryMode: PantryMode,
   safeNames: string[],
   pantryOptions: PantryViabilityOptions,
+  poolEnabled: boolean,
 ): Promise<Response> {
   if (!recipeId) throw new MealProxyError('GENERATION_FAILED', 500);
   const { data: recipe } = await admin
@@ -595,10 +598,10 @@ async function replayStoredRecipe(
     throw new MealProxyError('ALLERGEN_VIOLATION', 422);
   }
   if (pantryMode === 'pantry_only' && !recipeIsViable(stored)) {
-    return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms));
+    return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms), poolEnabled);
   }
   return new Response(
-    JSON.stringify({ status: 'success', ...stored, id: recipe.id, cached: true }),
+    JSON.stringify({ status: 'success', ...stored, id: recipe.id, cached: true, poolEnabled }),
     { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
   );
 }
@@ -756,8 +759,8 @@ function insufficientFromPantry(
   };
 }
 
-function insufficientHttp(body: InsufficientIngredients): Response {
-  return new Response(JSON.stringify(body), {
+function insufficientHttp(body: InsufficientIngredients, poolEnabled: boolean): Response {
+  return new Response(JSON.stringify({ ...body, poolEnabled }), {
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
 }
@@ -1484,18 +1487,41 @@ Deno.serve(async (req) => {
     logExcludedPantry(filteredPantry.excluded);
     const safeNames = filteredPantry.safe.map((item) => item.name);
     const pantryOptions = viabilityOptions(preferences, avoidanceTerms);
-    // Early pantry refusal is before reservation, so it does not count.
-    if (pantryMode === 'pantry_only' && !assessPantryViability(safeNames, pantryOptions).viable) {
-      return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms));
+    const mealSource = readMealSource(body.source);
+    if (mealSource === 'invalid') {
+      return new Response(JSON.stringify({ error: 'invalid_source' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
-
-    const rawIdempotencyKey = req.headers.get('x-idempotency-key');
-    const idempotencyKey = rawIdempotencyKey && rawIdempotencyKey.trim() ? rawIdempotencyKey.trim() : null;
+    const poolEnabled = await isUserInPoolRollout(userId, Deno.env.get('RECIPE_POOL_ROLLOUT_PERCENT'));
     // Fixed before the locked reservation. A share id counts even when the
     // shared restrictions are empty, so parallel family requests cannot all
     // pass a limit that is one slot from full.
     const shareId = typeof sharedPreferences.share_id === 'string' ? sharedPreferences.share_id.trim() : '';
     const usesFamilyContext = hasLocalFamilyRestrictions(extraRestrictions) || shareId.length > 0;
+    if (mealSource === 'pool') {
+      return await servePoolRecipe(admin, {
+        userId,
+        idempotencyKey: req.headers.get('x-idempotency-key'),
+        requestedSessionId: body.sessionId,
+        poolEnabled,
+        pantryNames: safeNames,
+        pantryMode,
+        useSoon: useSoonOnly,
+        preferences,
+        keywords,
+        familyContext: usesFamilyContext,
+        avoidanceTerms,
+      });
+    }
+    // Early pantry refusal is before reservation, so it does not count.
+    if (pantryMode === 'pantry_only' && !assessPantryViability(safeNames, pantryOptions).viable) {
+      return insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms), poolEnabled);
+    }
+
+    const rawIdempotencyKey = req.headers.get('x-idempotency-key');
+    const idempotencyKey = rawIdempotencyKey && rawIdempotencyKey.trim() ? rawIdempotencyKey.trim() : null;
     const reservation = await reserveMealGeneration(admin, userId, tier, usesFamilyContext, idempotencyKey);
     if (reservation.outcome === 'quota_exceeded') return mealQuotaResponse(tier, reservation);
     if (reservation.outcome === 'in_progress') throw new MealProxyError('GENERATION_IN_PROGRESS', 409);
@@ -1508,6 +1534,7 @@ Deno.serve(async (req) => {
         pantryMode,
         safeNames,
         pantryOptions,
+        poolEnabled,
       );
     }
 
@@ -1547,7 +1574,7 @@ Deno.serve(async (req) => {
           } else if (pantryMode === 'pantry_only' && !recipeIsViable(stored)) {
             return {
               ok: false,
-              value: insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms)),
+              value: insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms), poolEnabled),
             };
           } else {
             servedFromCache = true;
@@ -1566,13 +1593,13 @@ Deno.serve(async (req) => {
             excludedTitles,
           );
           if (generated.status === 'insufficient_ingredients') {
-            return { ok: false, value: insufficientHttp(generated) };
+            return { ok: false, value: insufficientHttp(generated, poolEnabled) };
           }
           recipeBody = generated.recipe;
           if (pantryMode === 'pantry_only' && !recipeIsViable(recipeBody)) {
             return {
               ok: false,
-              value: insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms)),
+              value: insufficientHttp(insufficientFromPantry(safeNames, pantryOptions, avoidanceTerms), poolEnabled),
             };
           }
           // Upsert (not insert) so a forceRefresh re-generation for the same
@@ -1598,10 +1625,29 @@ Deno.serve(async (req) => {
 
         if (!recipeId || !recipeBody) throw new MealProxyError('GENERATION_FAILED', 500);
 
+        if (Deno.env.get('RECIPE_POOL_SHADOW') === 'on') {
+          try {
+            scheduleRecipePoolShadow(admin, {
+              userId,
+              planTier: tier,
+              pantryNames: safeNames,
+              pantryMode,
+              useSoon: useSoonOnly,
+              preferences,
+              keywords,
+              familyContext: usesFamilyContext,
+              servedSource: servedFromCache ? 'ai_cache' : 'ai_generated',
+              cacheKey,
+            });
+          } catch {
+            console.error('recipe_pool_shadow_failed');
+          }
+        }
+
         return {
           ok: true,
           value: new Response(
-            JSON.stringify({ status: 'success', ...recipeBody, id: recipeId, cached: servedFromCache }),
+            JSON.stringify({ status: 'success', ...recipeBody, id: recipeId, cached: servedFromCache, poolEnabled }),
             { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           ),
           patch: {
