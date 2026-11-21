@@ -15,6 +15,7 @@ import { Screen } from '@/shared/ui/Screen';
 
 type Step = 'providers' | 'forgot' | 'reset';
 type PasswordMode = 'login' | 'register';
+type TextInputRef = React.ComponentRef<typeof TextInput>;
 
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const LINK_HIT_SLOP = { top: 14, bottom: 14, left: 12, right: 12 };
@@ -48,8 +49,8 @@ export function AuthScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const busyRef = useRef(false);
-  const passwordRef = useRef<TextInput>(null);
-  const confirmPasswordRef = useRef<TextInput>(null);
+  const passwordRef = useRef<TextInputRef>(null);
+  const confirmPasswordRef = useRef<TextInputRef>(null);
 
   React.useEffect(() => {
     if (isPasswordRecovery) setStep('reset');
@@ -342,7 +343,7 @@ type AuthFieldProps = Omit<React.ComponentProps<typeof TextInput>, 'style'> & {
   fieldStyle?: ViewStyle;
 };
 
-const AuthField = React.forwardRef<TextInput, AuthFieldProps>(function AuthField(
+const AuthField = React.forwardRef<TextInputRef, AuthFieldProps>(function AuthField(
   { icon, fieldStyle, secureTextEntry, ...props },
   ref,
 ) {

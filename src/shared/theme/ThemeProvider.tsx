@@ -14,7 +14,7 @@ type ThemeContextValue = {
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
-function resolveScheme(pref: 'system' | 'light' | 'dark', system: ColorSchemeName): ColorScheme {
+function resolveScheme(pref: 'system' | 'light' | 'dark', system: ColorSchemeName | null): ColorScheme {
   if (pref === 'light' || pref === 'dark') return pref;
   return system === 'dark' ? 'dark' : 'light';
 }
