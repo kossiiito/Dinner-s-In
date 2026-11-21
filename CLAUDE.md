@@ -44,6 +44,15 @@ This repo has two surfaces. Keep their rules apart.
 - Report exactly what was and was not verified. Type-checking is not functional testing. Never claim a check passed without evidence.
 - Keep the working tree scoped to the request. Never overwrite unrelated uncommitted work.
 
+## Test-driven development
+
+- For new functionality and bug fixes in `src/` and `supabase/`, write the failing test first, run it, and show that it fails for the right reason. Then implement until it passes, then refactor with the test green.
+- Use the runner that fits: Deno tests for Edge Function and `_shared` modules, pgTAP (`supabase test db <file>`) for migrations and RPCs, Jest for hooks, services and screen logic.
+- A bug fix starts with a test that reproduces the bug.
+- Skip test-first only for pure styling or layout, copy changes, config, and glue that has no logic. Say so in one line when you skip.
+- If a runner cannot execute in this environment (for example default `npm test` under the Deno layout), use a temporary focused config, say that the red step was run that way, and delete the config afterward. Never claim a red or green result that was not run.
+- Cover the edge cases that matter in the test list before coding: empty input, boundaries, failures, repeated or concurrent actions.
+
 ## Never without explicit request
 
 - Creating git commits or pushing.
