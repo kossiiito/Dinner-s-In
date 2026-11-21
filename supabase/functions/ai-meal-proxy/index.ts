@@ -40,6 +40,7 @@ import {
   type ReservationOutcome,
 } from '../_shared/quotaReservation.ts';
 import { scheduleRecipePoolShadow } from './recipePoolShadow.ts';
+import { parseDailyCap, scheduleRecipePoolIngest } from './recipePoolIngest.ts';
 import { isUserInPoolRollout, readMealSource, servePoolRecipe } from './recipePoolServe.ts';
 
 const corsHeaders = {
@@ -604,6 +605,13 @@ async function replayStoredRecipe(
     JSON.stringify({ status: 'success', ...stored, id: recipe.id, cached: true, poolEnabled }),
     { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
   );
+}
+
+function hasCustomMealText(preferences: Record<string, unknown>): boolean {
+  const meal = preferences.meal_preferences;
+  if (!meal || typeof meal !== 'object') return false;
+  const custom = (meal as Record<string, unknown>).custom;
+  return Array.isArray(custom) && custom.length > 0;
 }
 
 function hasLocalFamilyRestrictions(extraRestrictions: Record<string, unknown>): boolean {
@@ -1644,10 +1652,42 @@ Deno.serve(async (req) => {
           }
         }
 
+        // New generations only. The id is fixed now so the response does not wait for
+        // the draft write; a capped or failed ingest leaves it pointing at nothing.
+        let poolRecipeId: string | undefined;
+        const aiDraftCap = parseDailyCap(Deno.env.get('RECIPE_POOL_AI_DRAFT_DAILY_CAP'));
+        if (!servedFromCache && aiDraftCap != null) {
+          const draftId = crypto.randomUUID();
+          try {
+            scheduleRecipePoolIngest(admin, {
+              poolRecipeId: draftId,
+              userId,
+              cacheKey,
+              model: recipeModel(),
+              promptVersion: PROMPT_VERSION,
+              dailyCap: aiDraftCap,
+              recipe: recipeBody,
+              customText: hasCustomMealText(preferences),
+              childProfile: hasLocalFamilyRestrictions(extraRestrictions),
+              familyShare: shareId.length > 0,
+            });
+            poolRecipeId = draftId;
+          } catch {
+            console.error('recipe_pool_ingest_failed');
+          }
+        }
+
         return {
           ok: true,
           value: new Response(
-            JSON.stringify({ status: 'success', ...recipeBody, id: recipeId, cached: servedFromCache, poolEnabled }),
+            JSON.stringify({
+              status: 'success',
+              ...recipeBody,
+              id: recipeId,
+              cached: servedFromCache,
+              poolEnabled,
+              ...(poolRecipeId ? { poolRecipeId } : {}),
+            }),
             { headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
           ),
           patch: {
