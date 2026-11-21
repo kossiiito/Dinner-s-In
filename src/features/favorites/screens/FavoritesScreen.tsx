@@ -201,6 +201,7 @@ export function FavoritesScreen({ navigation }: Props) {
                   servings: recipe.servings,
                   nutrition_per_100g: recipe.nutrition_per_100g,
                   steps: recipe.steps,
+                  poolRecipeId: recipe.poolRecipeId,
                 });
               }}
               style={{ marginTop: spacing.md }}

@@ -26,15 +26,17 @@ type FunctionsInvokeResult = {
   error: { message: string; context?: unknown } | null;
 };
 
-export const functionsInvoke = jest.fn(async (name: string): Promise<FunctionsInvokeResult> => {
-  if (name === 'ai-meal-proxy') {
-    return { data: sampleMealRecipe, error: null };
-  }
-  return { data: null, error: null };
-});
+export const functionsInvoke = jest.fn(
+  async (name: string, _options?: { body?: Record<string, unknown>; headers?: Record<string, string> }): Promise<FunctionsInvokeResult> => {
+    if (name === 'ai-meal-proxy') {
+      return { data: sampleMealRecipe, error: null };
+    }
+    return { data: null, error: null };
+  },
+);
 
 export const supabaseFrom = jest.fn((_table: string) => createQueryBuilder());
-export const supabaseRpc = jest.fn(async () => ({ data: null, error: null }));
+export const supabaseRpc = jest.fn(async (_fn?: string, _args?: Record<string, unknown>) => ({ data: null, error: null }));
 export const createClient = jest.fn(() => supabaseClient);
 
 export const supabaseClient = {

@@ -1,5 +1,5 @@
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
 jest.mock('@/features/preferences/components/MealPreferencesSelector', () => ({
@@ -15,9 +15,24 @@ jest.mock('@/features/suggestions/hooks/useIllustrationQuota', () => ({
   useIllustrationQuota: () => ({ label: null, tier: 'free' }),
 }));
 
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => '11111111-1111-4111-8111-111111111111',
+}));
+
+jest.mock('@/shared/api/supabase', () => {
+  const actual = jest.requireActual<typeof import('@/shared/api/supabase')>('@/shared/api/supabase');
+  return {
+    ...actual,
+    getSupabaseConfigError: () => null,
+    formatSupabaseNetworkError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
+  };
+});
+
 import { SuggestionsScreen } from '@/features/suggestions/screens/SuggestionsScreen';
+import { usePantryStore } from '@/features/pantry/state/pantryStore';
 import { bg } from '@/shared/i18n/strings';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
+import { supabaseAuth, functionsInvoke, supabaseRpc } from '@/test/mocks/supabase';
 import { renderWithTheme } from '@/test/renderWithTheme';
 
 const mockAddFavorite = jest.fn();
@@ -34,6 +49,20 @@ jest.mock('@/features/suggestions/hooks/useRecipeGenerationProgress', () => ({
   }),
 }));
 
+const aiRecipe = {
+  status: 'success' as const,
+  id: 'recipe-1',
+  title: 'Cheese toast',
+  minutes: 10,
+  servings: 1,
+  ingredients: [{ name: 'Cheddar', amount: 1, unit: 'count', from_pantry: false }],
+  steps: ['Melt the cheddar.'],
+  nutrition_disclaimer: 'Estimate only.',
+  poolEnabled: false,
+};
+
+let mockGenerateData = aiRecipe;
+
 jest.mock('@/features/suggestions/hooks/useSuggestionsQuery', () => {
   const actual = jest.requireActual<typeof import('@/features/suggestions/hooks/useSuggestionsQuery')>(
     '@/features/suggestions/hooks/useSuggestionsQuery',
@@ -41,16 +70,7 @@ jest.mock('@/features/suggestions/hooks/useSuggestionsQuery', () => {
   return {
     ...actual,
     useGenerateSuggestion: () => ({
-      data: {
-        status: 'success',
-        id: 'recipe-1',
-        title: 'Cheese toast',
-        minutes: 10,
-        servings: 1,
-        ingredients: [{ name: 'Cheddar', amount: 1, unit: 'count', from_pantry: false }],
-        steps: ['Melt the cheddar.'],
-        nutrition_disclaimer: 'Estimate only.',
-      },
+      data: mockGenerateData,
       isPending: false,
       isError: false,
       error: null,
@@ -113,8 +133,12 @@ describe('SuggestionsScreen recipe safety', () => {
 
   beforeEach(() => {
     mockAddFavorite.mockReset();
+    mockAddFavorite.mockResolvedValue(undefined);
     mockAddManyItems.mockReset();
+    mockGenerateData = aiRecipe;
+    usePantryStore.setState({ items: [] });
     useOnboardingStore.setState({ allergens: ['Dairy'], preferencesLoadFailed: false, spiceRack: [] });
+    supabaseRpc.mockClear();
   });
 
   test('does not favorite or shop an unsafe recipe', async () => {
@@ -135,5 +159,164 @@ describe('SuggestionsScreen recipe safety', () => {
 
     expect(mockAddFavorite).not.toHaveBeenCalled();
     expect(mockAddManyItems).not.toHaveBeenCalled();
+    expect(supabaseRpc).not.toHaveBeenCalled();
+  });
+});
+
+const POOL_SESSION_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const FIRST_POOL_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const SECOND_POOL_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const FIRST_ROW_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const SECOND_ROW_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+
+function poolBody(poolRecipeId: string, rowId: string, title: string) {
+  return {
+    source: 'pool',
+    sessionId: POOL_SESSION_ID,
+    poolRecipeId,
+    wasExploration: false,
+    recipe: {
+      id: rowId,
+      title,
+      minutes: 20,
+      servings: 2,
+      ingredients: [{ name: 'Beans', amount: 200, unit: 'g', from_pantry: true, notes: null }],
+      steps: ['Simmer the beans.'],
+      nutrition_disclaimer: 'Estimate only.',
+      poolRecipeId,
+      source: 'pool',
+    },
+  };
+}
+
+function interactionEvents(): Array<{ p_recipe_id?: string; p_event?: string }> {
+  const events: Array<{ p_recipe_id?: string; p_event?: string }> = [];
+  for (const call of supabaseRpc.mock.calls) {
+    if (call[0] !== 'record_recipe_interaction') continue;
+    const args = call[1];
+    if (!args) continue;
+    events.push({
+      p_recipe_id: typeof args.p_recipe_id === 'string' ? args.p_recipe_id : undefined,
+      p_event: typeof args.p_event === 'string' ? args.p_event : undefined,
+    });
+  }
+  return events;
+}
+
+async function press(element: Parameters<typeof fireEvent.press>[0]) {
+  await act(async () => {
+    fireEvent.press(element);
+    await Promise.resolve();
+  });
+}
+
+function renderSuggestions() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return renderWithTheme(
+    <QueryClientProvider client={queryClient}>
+      <SuggestionsScreen
+        navigation={{ navigate: jest.fn(), getParent: () => ({ navigate: jest.fn() }) } as never}
+        route={{ key: 'Suggestions', name: 'Suggestions', params: undefined } as never}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+describe('SuggestionsScreen pool actions', () => {
+  beforeEach(() => {
+    mockGenerateData = {
+      ...aiRecipe,
+      title: 'Tomato eggs',
+      poolEnabled: true,
+      ingredients: [{ name: 'Eggs', amount: 2, unit: 'count', from_pantry: true }],
+      steps: ['Cook the eggs.'],
+    };
+    useOnboardingStore.setState({ allergens: [], preferencesLoadFailed: false, spiceRack: [] });
+    usePantryStore.setState({ items: [{ id: 'beans', name: 'Beans' }] });
+    supabaseAuth.getSession.mockResolvedValue({
+      data: { session: { access_token: 'test-token' } },
+      error: null,
+    });
+    supabaseRpc.mockClear();
+    let serveCount = 0;
+    functionsInvoke.mockImplementation(async (_name, init) => {
+      const source = init?.body?.source;
+      if (source === 'pool') {
+        serveCount += 1;
+        const second = serveCount > 1;
+        return {
+          data: poolBody(
+            second ? SECOND_POOL_ID : FIRST_POOL_ID,
+            second ? SECOND_ROW_ID : FIRST_ROW_ID,
+            second ? 'Lentil soup' : 'Bean stew',
+          ),
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    });
+  });
+
+  test('does not send pool events for an AI recipe without poolRecipeId', async () => {
+    await renderSuggestions();
+
+    await fireEvent.press(screen.getByLabelText(bg.suggestions.favorite));
+    await fireEvent.press(screen.getByLabelText(bg.suggestions.collapse));
+    await fireEvent.press(screen.getByLabelText(bg.suggestions.expand));
+
+    expect(mockAddFavorite).toHaveBeenCalled();
+    expect(interactionEvents()).toEqual([]);
+  });
+
+  test('sends skipped only when show another happens before details are opened', async () => {
+    await renderSuggestions();
+
+    await press(screen.getByText(bg.suggestions.showAnother));
+    expect(await screen.findByText('Bean stew')).toBeTruthy();
+    expect(screen.getByLabelText(bg.suggestions.expand)).toBeTruthy();
+    expect(interactionEvents()).toEqual([]);
+
+    await press(screen.getByText(bg.suggestions.showAnother));
+    expect(await screen.findByText('Lentil soup')).toBeTruthy();
+
+    expect(interactionEvents()).toEqual([
+      expect.objectContaining({ p_recipe_id: FIRST_POOL_ID, p_event: 'skipped' }),
+    ]);
+  });
+
+  test('does not send skipped after the pool recipe details were opened', async () => {
+    await renderSuggestions();
+
+    await press(screen.getByText(bg.suggestions.showAnother));
+    expect(await screen.findByText('Bean stew')).toBeTruthy();
+    await press(screen.getByLabelText(bg.suggestions.expand));
+
+    expect(interactionEvents()).toEqual([
+      expect.objectContaining({ p_recipe_id: FIRST_POOL_ID, p_event: 'opened' }),
+    ]);
+
+    await press(screen.getByText(bg.suggestions.showAnother));
+    expect(await screen.findByText('Lentil soup')).toBeTruthy();
+
+    expect(interactionEvents().map((event) => event.p_event)).toEqual(['opened']);
+  });
+
+  test('shows an explanation and the AI button when the pool is empty', async () => {
+    await renderSuggestions();
+    expect(await screen.findByText('Tomato eggs')).toBeTruthy();
+
+    functionsInvoke.mockResolvedValue({
+      data: { status: 'pool_empty', sessionId: POOL_SESSION_ID, reason: 'no_safe_candidates' },
+      error: null,
+    });
+    await press(screen.getByText(bg.suggestions.showAnother));
+
+    expect(await screen.findByText(bg.suggestions.poolEmptyTitle)).toBeTruthy();
+    expect(screen.getByText(bg.suggestions.poolEmptyNone)).toBeTruthy();
+    expect(screen.getByText(bg.suggestions.createCustomWithAi)).toBeTruthy();
+    expect(screen.queryByText('Bean stew')).toBeNull();
+    expect(screen.queryByText('Tomato eggs')).toBeNull();
   });
 });

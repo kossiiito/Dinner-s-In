@@ -44,9 +44,17 @@ import { useIllustrationQuota } from '@/features/suggestions/hooks/useIllustrati
 import { useRecipeIllustration } from '@/features/suggestions/hooks/useRecipeIllustration';
 import {
   InsufficientIngredients,
+  MealRecipe,
   PantryMode,
+  PoolEmptyReason,
   useGenerateSuggestion,
+  useServePoolRecipe,
 } from '@/features/suggestions/hooks/useSuggestionsQuery';
+import {
+  RECIPE_REPORT_REASONS,
+  recordRecipeInteraction,
+  type RecipeReportReason,
+} from '@/features/suggestions/services/recipeEvents';
 import { formatIngredientLine } from '@/features/suggestions/utils/formatIngredientLine';
 import { assessPantryViability } from '@/features/suggestions/utils/pantryViability';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
@@ -88,6 +96,36 @@ function generationErrorCopy(message: string): string {
   return bg.common.error;
 }
 
+function poolErrorCopy(message: string): { title: string; body?: string } {
+  if (
+    message.startsWith('Cannot reach Supabase') ||
+    message.startsWith('Network request failed') ||
+    /failed to fetch/i.test(message)
+  ) {
+    return { title: bg.suggestions.poolOfflineTitle, body: bg.suggestions.poolOffline };
+  }
+  if (message.startsWith('Supabase is not configured') || message.startsWith('EXPO_PUBLIC_SUPABASE_URL')) {
+    return { title: message };
+  }
+  if (message === 'POOL_HOURLY_LIMIT') return { title: bg.suggestions.poolHourlyLimit };
+  if (message === 'PREFERENCES_UNAVAILABLE') return { title: bg.safety.preferencesUnavailable };
+  if (message === 'Sign in required') return { title: bg.suggestions.signIn };
+  return { title: bg.suggestions.poolFailed };
+}
+
+const REPORT_LABELS: Record<RecipeReportReason, string> = {
+  allergen: bg.suggestions.reportAllergen,
+  unsafe: bg.suggestions.reportUnsafe,
+  wrong: bg.suggestions.reportWrong,
+  offensive: bg.suggestions.reportOffensive,
+  other: bg.suggestions.reportOther,
+};
+
+type PoolView =
+  | { kind: 'idle' }
+  | { kind: 'recipe'; recipe: MealRecipe }
+  | { kind: 'empty'; reason: PoolEmptyReason };
+
 export function SuggestionsScreen({ navigation, route }: Props) {
   const { palette } = useAppTheme();
   const { userId } = useAuthSession();
@@ -107,7 +145,21 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   const [expanded, setExpanded] = useState(true);
   const [generatedTitles, setGeneratedTitles] = useState<string[]>([]);
   const [pantryBlock, setPantryBlock] = useState<InsufficientIngredients | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [poolClosed, setPoolClosed] = useState(false);
+  const [poolView, setPoolView] = useState<PoolView>({ kind: 'idle' });
+  const [dislikedId, setDislikedId] = useState<string | null>(null);
   const generate = useGenerateSuggestion();
+  const pool = useServePoolRecipe();
+  const seenUserId = useRef(userId);
+  const serveGeneration = useRef(0);
+  const openedFor = useRef<string | null>(null);
+  const skippedFor = useRef<string | null>(null);
+  const dislikedFor = useRef<string | null>(null);
+  const generateResetRef = useRef(generate.reset);
+  const poolResetRef = useRef(pool.reset);
+  generateResetRef.current = generate.reset;
+  poolResetRef.current = pool.reset;
   const { isFavorite, addFavorite, removeFavorite, isToggling } = useFavorites();
   const { startCooking, isDeducting } = useStartCooking();
   const { userId: shoppingUserId, addManyItems, isAddingMany } = useShoppingList();
@@ -133,11 +185,30 @@ export function SuggestionsScreen({ navigation, route }: Props) {
     setServingsCount(servingsCountFromHousehold(storedServings));
   }, [storedServings]);
 
+  useEffect(() => {
+    if (seenUserId.current === userId) return;
+    seenUserId.current = userId;
+    serveGeneration.current += 1;
+    openedFor.current = null;
+    skippedFor.current = null;
+    dislikedFor.current = null;
+    setSessionId(null);
+    setPoolClosed(false);
+    setPoolView({ kind: 'idle' });
+    setDislikedId(null);
+    setExpanded(true);
+    generateResetRef.current();
+    poolResetRef.current();
+  }, [userId]);
+
   const useSoonItems = useMemo(() => getUseSoonItems(pantryItems), [pantryItems]);
 
   const { restrictions: allergenRestrictions, ready: restrictionsReady } = useActiveAllergenRestrictions();
 
-  const generatedRecipe = generate.data?.status === 'success' ? generate.data : undefined;
+  const aiRecipe = generate.data?.status === 'success' ? generate.data : undefined;
+  const poolEnabled = !poolClosed && aiRecipe?.poolEnabled === true;
+  const generatedRecipe = poolView.kind === 'recipe' ? poolView.recipe : poolView.kind === 'empty' ? undefined : aiRecipe;
+  const showingPool = poolView.kind === 'recipe' && Boolean(poolView.recipe.poolRecipeId);
 
   const allergenViolations = useMemo(() => {
     if (!generatedRecipe || allergenRestrictions.length === 0) return [];
@@ -263,30 +334,35 @@ export function SuggestionsScreen({ navigation, route }: Props) {
             likes: Array.from(new Set(activeProfiles.flatMap((p) => p.likes))),
           }
         : undefined;
-    void generate.mutate(
-      {
-        ingredients: pantryIngredients,
-        preferences: {
-          diet: dietTags,
-          allergens,
-          goals,
-          meal_preferences: mealPreferencesForGeneration,
-          available_spices: spiceLabelsForIds(spiceRack),
-        },
-        keywords: keywordsForDietTags(dietTags),
-        forceRefresh: options?.forceRefresh ?? false,
-        extraRestrictions,
-        sharedShareId: hostShareId ?? undefined,
-        servings: parsedServings || undefined,
-        pantryMode: mode,
-        excludedTitles: generatedTitles,
+    const suggestionInput = {
+      ingredients: pantryIngredients,
+      preferences: {
+        diet: dietTags,
+        allergens,
+        goals,
+        meal_preferences: mealPreferencesForGeneration,
+        available_spices: spiceLabelsForIds(spiceRack),
       },
+      keywords: keywordsForDietTags(dietTags),
+      extraRestrictions,
+      sharedShareId: hostShareId ?? undefined,
+      servings: parsedServings || undefined,
+      pantryMode: mode,
+      excludedTitles: generatedTitles,
+    };
+    const requestId = ++serveGeneration.current;
+    void generate.mutate(
+      { ...suggestionInput, forceRefresh: options?.forceRefresh ?? false },
       {
         onSuccess: (result) => {
+          if (serveGeneration.current !== requestId) return;
           if (result.status === 'insufficient_ingredients') {
+            setPoolView({ kind: 'idle' });
             setPantryBlock(result);
             return;
           }
+          setPoolView({ kind: 'idle' });
+          setExpanded(true);
           useGettingStartedStore.getState().markRecipeGenerated();
           setGeneratedTitles((previous) =>
             [...previous, result.title.trim()]
@@ -299,13 +375,121 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           );
         },
         onError: (err) => {
+          if (serveGeneration.current !== requestId) return;
           if (isQuotaExceededError(err.message)) {
             navigation.getParent()?.navigate('Paywall' as never);
           }
         },
       },
     );
-    setExpanded(true);
+    if (poolView.kind !== 'recipe') setExpanded(true);
+  };
+
+  const handleShowAnother = () => {
+    if (!userId || ingredients.length === 0 || pool.isPending) return;
+    if (poolView.kind === 'recipe') {
+      const poolRecipeId = poolView.recipe.poolRecipeId;
+      if (poolRecipeId && openedFor.current !== poolRecipeId && skippedFor.current !== poolRecipeId) {
+        skippedFor.current = poolRecipeId;
+        recordRecipeInteraction({ poolRecipeId, event: 'skipped', sessionId });
+      }
+    }
+    const extraRestrictions =
+      activeProfiles.length > 0
+        ? {
+            allergies: Array.from(new Set(activeProfiles.flatMap((p) => p.allergies))),
+            dislikes: Array.from(new Set(activeProfiles.flatMap((p) => p.dislikes))),
+            likes: Array.from(new Set(activeProfiles.flatMap((p) => p.likes))),
+          }
+        : undefined;
+    const requestId = ++serveGeneration.current;
+    void pool.mutate(
+      {
+        ingredients: pantryIngredients,
+        preferences: {
+          diet: dietTags,
+          allergens,
+          goals,
+          meal_preferences: mealPreferencesForGeneration,
+          available_spices: spiceLabelsForIds(spiceRack),
+        },
+        keywords: keywordsForDietTags(dietTags),
+        extraRestrictions,
+        sharedShareId: hostShareId ?? undefined,
+        servings: parsedServings || undefined,
+        pantryMode,
+        excludedTitles: generatedTitles,
+        sessionId,
+      },
+      {
+        onSuccess: (result) => {
+          if (serveGeneration.current !== requestId) return;
+          if (result.status === 'pool_disabled') {
+            setPoolClosed(true);
+            return;
+          }
+          setSessionId(result.sessionId);
+          setPantryBlock(null);
+          if (result.status === 'pool_empty') {
+            setPoolView({ kind: 'empty', reason: result.reason });
+            return;
+          }
+          setPoolView({ kind: 'recipe', recipe: result.recipe });
+          setExpanded(false);
+        },
+      },
+    );
+  };
+
+  const toggleDetails = () => {
+    const poolRecipeId = poolView.kind === 'recipe' ? poolView.recipe.poolRecipeId : undefined;
+    if (!expanded && poolRecipeId && openedFor.current !== poolRecipeId) {
+      openedFor.current = poolRecipeId;
+      recordRecipeInteraction({ poolRecipeId, event: 'opened', sessionId });
+    }
+    setExpanded((open) => !open);
+  };
+
+  const dislikePoolRecipe = () => {
+    if (poolView.kind !== 'recipe') return;
+    const poolRecipeId = poolView.recipe.poolRecipeId;
+    if (!poolRecipeId || dislikedFor.current === poolRecipeId) return;
+    dislikedFor.current = poolRecipeId;
+    setDislikedId(poolRecipeId);
+    recordRecipeInteraction({ poolRecipeId, event: 'disliked', sessionId });
+  };
+
+  const reportPoolRecipe = () => {
+    if (poolView.kind !== 'recipe' || !poolView.recipe.poolRecipeId) return;
+    const poolRecipeId = poolView.recipe.poolRecipeId;
+    showAppDialog({
+      title: bg.suggestions.reportRecipe,
+      presentation: 'sheet',
+      actions: RECIPE_REPORT_REASONS.map((reason) => ({
+        label: REPORT_LABELS[reason],
+        onPress: () => {
+          showAppDialog({
+            title: bg.suggestions.reportConfirmTitle,
+            message: bg.suggestions.reportConfirmBody,
+            actions: [
+              { label: bg.common.cancel, tone: 'cancel' },
+              {
+                label: bg.suggestions.reportSend,
+                tone: 'destructive',
+                onPress: () => {
+                  recordRecipeInteraction({
+                    poolRecipeId,
+                    event: 'reported',
+                    sessionId,
+                    reportReason: reason,
+                  });
+                },
+              },
+            ],
+          });
+        },
+      })),
+    });
   };
 
   const showRecipeSafetyBlock = () => {
@@ -328,6 +512,11 @@ export function SuggestionsScreen({ navigation, route }: Props) {
     await addFavorite(recipeId, {
       ...generatedRecipe,
       ...(illustration.url ? { illustration_url: illustration.url } : {}),
+    });
+    recordRecipeInteraction({
+      poolRecipeId: generatedRecipe.poolRecipeId,
+      event: 'favorited',
+      sessionId,
     });
   };
 
@@ -384,6 +573,8 @@ export function SuggestionsScreen({ navigation, route }: Props) {
     reportAddedItems(names);
   };
 
+  const poolErrorMessage = pool.error instanceof Error ? pool.error.message : '';
+  const poolFailure = pool.isError ? poolErrorCopy(poolErrorMessage) : null;
   const errorMsg = generate.error instanceof Error ? generate.error.message : '';
   const isQuotaError = isQuotaExceededError(errorMsg);
   const generation = useRecipeGenerationProgress(
@@ -497,7 +688,34 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           </Card>
         ) : null}
 
-        {pantryBlock ? (
+        {poolFailure ? (
+          <Card>
+            <AppText variant="subtitle">{poolFailure.title}</AppText>
+            {poolFailure.body ? (
+              <AppText variant="muted" style={{ marginTop: spacing.xs }}>
+                {poolFailure.body}
+              </AppText>
+            ) : null}
+          </Card>
+        ) : null}
+
+        {poolView.kind === 'empty' ? (
+          <Card>
+            <AppText variant="subtitle">{bg.suggestions.poolEmptyTitle}</AppText>
+            <AppText variant="muted" style={{ marginTop: spacing.xs }}>
+              {poolView.reason === 'pantry_too_small'
+                ? bg.suggestions.poolEmptyPantry
+                : bg.suggestions.poolEmptyNone}
+            </AppText>
+            <PrimaryButton
+              title={bg.suggestions.createCustomWithAi}
+              variant="secondary"
+              disabled={!canGenerate || generation.busy || pool.isPending}
+              onPress={() => handleGenerate({ forceRefresh: true })}
+              style={{ marginTop: spacing.md }}
+            />
+          </Card>
+        ) : pantryBlock ? (
           <Card>
             <AppText variant="subtitle">{bg.suggestions.insufficientTitle}</AppText>
             <AppText variant="muted" style={{ marginTop: spacing.xs }}>
@@ -527,7 +745,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
               style={{ marginTop: spacing.sm }}
             />
           </Card>
-        ) : generatedRecipe && generation.revealed ? (
+        ) : generatedRecipe && (showingPool || generation.revealed) ? (
           <Card>
             {isRecipeUnsafe ? (
               <View
@@ -607,7 +825,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
             ) : null}
 
             <Pressable
-              onPress={() => setExpanded((v) => !v)}
+              onPress={toggleDetails}
               style={styles.expandRow}
               accessibilityRole="button"
               accessibilityLabel={expanded ? bg.suggestions.collapse : bg.suggestions.expand}
@@ -680,18 +898,59 @@ export function SuggestionsScreen({ navigation, route }: Props) {
                   servings: generatedRecipe.servings,
                   nutrition_per_100g: generatedRecipe.nutrition_per_100g,
                   steps: generatedRecipe.steps,
+                  poolRecipeId: generatedRecipe.poolRecipeId,
+                  sessionId,
                 })
               }
               style={{ marginTop: spacing.md }}
             />
-            <PrimaryButton
-              title={bg.suggestions.regenerate}
-              variant="secondary"
-              iconName="refresh-outline"
-              disabled={!canGenerate || generation.busy}
-              onPress={() => handleGenerate({ forceRefresh: true })}
-              style={{ marginTop: spacing.sm }}
-            />
+            {poolEnabled ? (
+              <>
+                <PrimaryButton
+                  title={bg.suggestions.showAnother}
+                  accessibilityLabel={pool.isPending ? bg.suggestions.poolLoading : bg.suggestions.showAnother}
+                  variant="secondary"
+                  iconName="refresh-outline"
+                  loading={pool.isPending}
+                  disabled={!canGenerate || generation.busy}
+                  onPress={handleShowAnother}
+                  style={{ marginTop: spacing.sm }}
+                />
+                <PrimaryButton
+                  title={bg.suggestions.createCustomWithAi}
+                  variant="ghost"
+                  disabled={!canGenerate || generation.busy || pool.isPending}
+                  onPress={() => handleGenerate({ forceRefresh: true })}
+                  style={{ marginTop: spacing.sm }}
+                />
+                {showingPool ? (
+                  <View style={[styles.badges, { marginTop: spacing.sm }]}>
+                    <PrimaryButton
+                      title={bg.suggestions.notForMe}
+                      variant="ghost"
+                      compact
+                      disabled={dislikedId === generatedRecipe.poolRecipeId}
+                      onPress={dislikePoolRecipe}
+                    />
+                    <PrimaryButton
+                      title={bg.suggestions.reportRecipe}
+                      variant="ghost"
+                      compact
+                      onPress={reportPoolRecipe}
+                    />
+                  </View>
+                ) : null}
+              </>
+            ) : (
+              <PrimaryButton
+                title={bg.suggestions.regenerate}
+                variant="secondary"
+                iconName="refresh-outline"
+                disabled={!canGenerate || generation.busy}
+                onPress={() => handleGenerate({ forceRefresh: true })}
+                style={{ marginTop: spacing.sm }}
+              />
+            )}
           </Card>
         ) : null}
 

@@ -4,8 +4,10 @@ import React from 'react';
 
 import {
   parseMealGenerationResult,
+  parsePoolServeResult,
   toApiPantryMode,
   useGenerateSuggestion,
+  useServePoolRecipe,
 } from '@/features/suggestions/hooks/useSuggestionsQuery';
 import { sampleMealRecipe } from '@/test/fixtures/mealRecipe';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
@@ -52,7 +54,11 @@ describe('toApiPantryMode', () => {
 
 describe('parseMealGenerationResult', () => {
   test('treats a flat cached recipe as success', () => {
-    expect(parseMealGenerationResult(sampleMealRecipe)).toEqual({ ...sampleMealRecipe, status: 'success' });
+    expect(parseMealGenerationResult(sampleMealRecipe)).toEqual({
+      ...sampleMealRecipe,
+      status: 'success',
+      poolEnabled: false,
+    });
   });
 
   test('keeps an insufficient pantry response instead of throwing', () => {
@@ -119,7 +125,7 @@ describe('useGenerateSuggestion', () => {
       });
     });
 
-    expect(recipe).toEqual({ ...sampleMealRecipe, status: 'success' });
+    expect(recipe).toEqual({ ...sampleMealRecipe, status: 'success', poolEnabled: false });
     expect(functionsInvoke).toHaveBeenCalledWith(
       'ai-meal-proxy',
       expect.objectContaining({
@@ -132,6 +138,8 @@ describe('useGenerateSuggestion', () => {
         }),
       }),
     );
+    const aiOptions = functionsInvoke.mock.calls[0]?.[1];
+    expect(aiOptions?.body?.source).toBeUndefined();
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
@@ -193,5 +201,155 @@ describe('useGenerateSuggestion', () => {
         'daily_quota_exceeded',
       );
     });
+  });
+
+  test('keeps poolEnabled on a successful meal without switching the request to the pool', async () => {
+    supabaseAuth.getSession.mockResolvedValue({
+      data: { session: { access_token: 'test-token' } },
+      error: null,
+    });
+    functionsInvoke.mockResolvedValueOnce({
+      data: { ...sampleMealRecipe, status: 'success', poolEnabled: true },
+      error: null,
+    });
+    const { result } = await renderHook(() => useGenerateSuggestion(), { wrapper: createWrapper() });
+
+    let recipe: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      recipe = await result.current.mutateAsync({ ingredients: ['eggs'], pantryMode: 'mainly_pantry' });
+    });
+
+    expect(recipe?.status).toBe('success');
+    if (recipe?.status === 'success') expect(recipe.poolEnabled).toBe(true);
+    const body = functionsInvoke.mock.calls[0]?.[1];
+    expect(body?.body?.source).toBeUndefined();
+  });
+});
+
+const POOL_SESSION_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const POOL_RECIPE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const POOL_ROW_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+function poolServeBody() {
+  return {
+    source: 'pool',
+    sessionId: POOL_SESSION_ID,
+    poolRecipeId: POOL_RECIPE_ID,
+    wasExploration: false,
+    recipe: {
+      id: POOL_ROW_ID,
+      title: 'Bean stew',
+      minutes: 20,
+      servings: 2,
+      ingredients: [{ name: 'Beans', amount: 200, unit: 'g', from_pantry: true, notes: null }],
+      steps: ['Simmer the beans.'],
+      nutrition_disclaimer: 'Estimate only.',
+      poolRecipeId: POOL_RECIPE_ID,
+      source: 'pool',
+    },
+  };
+}
+
+describe('useServePoolRecipe', () => {
+  beforeEach(() => {
+    useOnboardingStore.setState({ preferencesLoadFailed: false });
+    supabaseAuth.getSession.mockResolvedValue({
+      data: { session: { access_token: 'test-token' } },
+      error: null,
+    });
+  });
+
+  test('requests the pool and returns the mirrored recipe', async () => {
+    functionsInvoke.mockResolvedValueOnce({ data: poolServeBody(), error: null });
+    const fetchSpy = jest.spyOn(global, 'fetch');
+    const { result } = await renderHook(() => useServePoolRecipe(), { wrapper: createWrapper() });
+
+    let served: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      served = await result.current.mutateAsync({
+        ingredients: ['beans'],
+        pantryMode: 'mainly_pantry',
+        sessionId: null,
+      });
+    });
+
+    expect(served).toMatchObject({
+      status: 'served',
+      sessionId: POOL_SESSION_ID,
+      poolRecipeId: POOL_RECIPE_ID,
+      recipe: { id: POOL_ROW_ID, title: 'Bean stew', poolRecipeId: POOL_RECIPE_ID },
+    });
+    expect(functionsInvoke).toHaveBeenCalledWith(
+      'ai-meal-proxy',
+      expect.objectContaining({
+        headers: { 'x-idempotency-key': 'idem-key-1' },
+        body: expect.objectContaining({
+          source: 'pool',
+          sessionId: null,
+          ingredients: ['beans'],
+          pantry_mode: 'mainly_pantry',
+          forceRefresh: false,
+        }),
+      }),
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  test('returns pool_empty with its reason', async () => {
+    functionsInvoke.mockResolvedValueOnce({
+      data: { status: 'pool_empty', sessionId: POOL_SESSION_ID, reason: 'no_safe_candidates' },
+      error: null,
+    });
+    const { result } = await renderHook(() => useServePoolRecipe(), { wrapper: createWrapper() });
+
+    let served: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      served = await result.current.mutateAsync({ ingredients: ['beans'], pantryMode: 'mainly_pantry' });
+    });
+
+    expect(served).toEqual({
+      status: 'pool_empty',
+      sessionId: POOL_SESSION_ID,
+      reason: 'no_safe_candidates',
+    });
+    expect(
+      parsePoolServeResult({ status: 'pool_empty', sessionId: POOL_SESSION_ID, reason: 'pantry_too_small' }),
+    ).toEqual({
+      status: 'pool_empty',
+      sessionId: POOL_SESSION_ID,
+      reason: 'pantry_too_small',
+    });
+  });
+
+  test('replays when the same idempotency key is sent again', async () => {
+    functionsInvoke.mockResolvedValue({ data: poolServeBody(), error: null });
+    const { result } = await renderHook(() => useServePoolRecipe(), { wrapper: createWrapper() });
+
+    let first: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    let second: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
+    await act(async () => {
+      first = await result.current.mutateAsync({ ingredients: ['beans'], pantryMode: 'mainly_pantry' });
+      second = await result.current.mutateAsync({
+        ingredients: ['beans'],
+        pantryMode: 'mainly_pantry',
+        sessionId: POOL_SESSION_ID,
+      });
+    });
+
+    expect(second).toEqual(first);
+    expect(functionsInvoke).toHaveBeenNthCalledWith(
+      1,
+      'ai-meal-proxy',
+      expect.objectContaining({ headers: { 'x-idempotency-key': 'idem-key-1' } }),
+    );
+    expect(functionsInvoke).toHaveBeenNthCalledWith(
+      2,
+      'ai-meal-proxy',
+      expect.objectContaining({
+        headers: { 'x-idempotency-key': 'idem-key-1' },
+        body: expect.objectContaining({ source: 'pool', sessionId: POOL_SESSION_ID }),
+      }),
+    );
   });
 });

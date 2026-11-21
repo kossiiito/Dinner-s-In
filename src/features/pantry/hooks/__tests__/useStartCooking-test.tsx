@@ -1,10 +1,16 @@
-import { act, renderHook } from '@testing-library/react-native';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 
 import { useFamilySelectionStore } from '@/features/family/state/familySelectionStore';
 import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
+import { usePantryStore } from '@/features/pantry/state/pantryStore';
 import { bg } from '@/shared/i18n/strings';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
+import { supabaseRpc } from '@/test/mocks/supabase';
+
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => '11111111-1111-4111-8111-111111111111',
+}));
 
 const mockUpdateItemAndSync = jest.fn();
 const mockRemoveItemAndSync = jest.fn();
@@ -60,6 +66,8 @@ describe('useStartCooking allergen gate', () => {
     mockHousehold.error = null;
     useOnboardingStore.setState({ allergens: [], preferencesLoadFailed: false });
     useFamilySelectionStore.setState({ activeProfileIds: [], activeShareId: null });
+    usePantryStore.setState({ items: [] });
+    supabaseRpc.mockClear();
   });
 
   test('blocks a favorite whose only dairy mention is in the steps', async () => {
@@ -120,5 +128,108 @@ describe('useStartCooking allergen gate', () => {
     );
     expect(mockUpdateItemAndSync).not.toHaveBeenCalled();
     expect(mockRemoveItemAndSync).not.toHaveBeenCalled();
+  });
+});
+
+const POOL_RECIPE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const POOL_SESSION_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+function confirmCooking(): void {
+  const dialog = showAppDialogMock.mock.calls.at(-1)?.[0] as {
+    actions?: Array<{ tone?: string; onPress?: () => void }>;
+  };
+  const confirm = dialog?.actions?.find((action) => action.tone === 'primary');
+  if (!confirm?.onPress) throw new Error('missing confirm');
+  confirm.onPress();
+}
+
+function cookingEvents(): string[] {
+  const events: string[] = [];
+  for (const call of supabaseRpc.mock.calls) {
+    if (call[0] !== 'record_recipe_interaction') continue;
+    const event = call[1]?.p_event;
+    if (typeof event === 'string') events.push(event);
+  }
+  return events;
+}
+
+describe('useStartCooking pool events', () => {
+  beforeEach(() => {
+    mockUpdateItemAndSync.mockReset();
+    mockUpdateItemAndSync.mockResolvedValue(undefined);
+    mockRemoveItemAndSync.mockReset();
+    showAppDialogMock.mockClear();
+    supabaseRpc.mockClear();
+    useOnboardingStore.setState({ allergens: [], preferencesLoadFailed: false });
+    useFamilySelectionStore.setState({ activeProfileIds: [], activeShareId: null });
+    usePantryStore.setState({
+      items: [{ id: 'pasta', name: 'Pasta', quantity: 200, unit: 'g' }],
+    });
+  });
+
+  test('does not send events for a recipe without poolRecipeId', async () => {
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+
+    await act(async () => {
+      result.current.startCooking([{ name: 'Pasta', amount: 50, unit: 'g' }], {
+        id: 'recipe-1',
+        title: 'Tomato pasta',
+        steps: ['Boil the pasta.'],
+      });
+    });
+    await act(async () => {
+      confirmCooking();
+    });
+
+    await waitFor(() => expect(mockUpdateItemAndSync).toHaveBeenCalled());
+    expect(supabaseRpc).not.toHaveBeenCalled();
+  });
+
+  test('sends started_cooking on confirm and cooked after a pantry deduction', async () => {
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+
+    await act(async () => {
+      result.current.startCooking([{ name: 'Pasta', amount: 50, unit: 'g' }], {
+        id: 'recipe-1',
+        title: 'Tomato pasta',
+        steps: ['Boil the pasta.'],
+        poolRecipeId: POOL_RECIPE_ID,
+        sessionId: POOL_SESSION_ID,
+      });
+    });
+    await act(async () => {
+      confirmCooking();
+    });
+
+    await waitFor(() => expect(cookingEvents()).toEqual(['started_cooking', 'cooked']));
+    const cooked = supabaseRpc.mock.calls.find((call) => call[1]?.p_event === 'cooked');
+    expect(cooked?.[1]).toEqual(
+      expect.objectContaining({
+        p_recipe_id: POOL_RECIPE_ID,
+        p_session_id: POOL_SESSION_ID,
+        p_client_event_id: '11111111-1111-4111-8111-111111111111',
+      }),
+    );
+  });
+
+  test('does not send cooked when nothing is deducted', async () => {
+    usePantryStore.setState({ items: [] });
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+
+    await act(async () => {
+      result.current.startCooking([{ name: 'Pasta', amount: 50, unit: 'g' }], {
+        title: 'Tomato pasta',
+        steps: ['Boil the pasta.'],
+        poolRecipeId: POOL_RECIPE_ID,
+      });
+    });
+    await act(async () => {
+      confirmCooking();
+    });
+
+    await waitFor(() => expect(cookingEvents()).toEqual(['started_cooking']));
   });
 });

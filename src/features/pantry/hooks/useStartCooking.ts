@@ -7,6 +7,7 @@ import { planRecipeDeductions } from '@/features/pantry/utils/deductRecipeIngred
 import { isRecipeSafeForRestrictions } from '@/features/safety/allergenValidator';
 import { useActiveAllergenRestrictions } from '@/features/safety/useActiveAllergenRestrictions';
 import type { MealRecipe, RecipeIngredient } from '@/features/suggestions/hooks/useSuggestionsQuery';
+import { recordRecipeInteraction } from '@/features/suggestions/services/recipeEvents';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { bg } from '@/shared/i18n/strings';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
@@ -16,8 +17,10 @@ const ESTIMATED_GRAMS_PER_SERVING = 350;
 
 export type CookRecipeContext = Pick<
   MealRecipe,
-  'id' | 'title' | 'servings' | 'nutrition_per_100g' | 'steps'
->;
+  'id' | 'title' | 'servings' | 'nutrition_per_100g' | 'steps' | 'poolRecipeId'
+> & {
+  sessionId?: string | null;
+};
 
 export function useStartCooking() {
   const { updateItemAndSync, removeItemAndSync } = usePantrySyncController();
@@ -66,6 +69,12 @@ export function useStartCooking() {
           );
         }
       }
+
+      recordRecipeInteraction({
+        poolRecipeId: recipe?.poolRecipeId,
+        event: 'cooked',
+        sessionId: recipe?.sessionId,
+      });
 
       const logged = await logMealNutrition(recipe);
       const mealLoggedSuffix = logged ? `\n\n${bg.suggestions.mealLogged}` : '';
@@ -121,6 +130,11 @@ export function useStartCooking() {
             tone: 'primary',
             onPress: () => {
               setIsDeducting(true);
+              recordRecipeInteraction({
+                poolRecipeId: recipe?.poolRecipeId,
+                event: 'started_cooking',
+                sessionId: recipe?.sessionId,
+              });
               void applyDeductions(ingredients, recipe).finally(() => setIsDeducting(false));
             },
           },
