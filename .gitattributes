@@ -1,0 +1,5 @@
+ACTIVE_TASK.md text eol=lf
+tsconfig.json text eol=lf
+supabase/migrations/*.sql text eol=lf
+supabase/functions/_shared/recipePool/*.ts text eol=lf
+scripts/*.ts text eol=lf

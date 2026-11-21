@@ -1,7 +1,6 @@
 ---
-description: Zustand and TanStack React Query state ownership conventions
-globs: "src/**/*.{ts,tsx}"
-alwaysApply: false
+paths:
+  - "src/**/*.{ts,tsx}"
 ---
 
 # State and Data Ownership

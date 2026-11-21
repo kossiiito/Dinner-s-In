@@ -1,6 +1,6 @@
 ---
 name: mealbuddy-verify
-description: Verifies MealBuddy changes with risk-based TypeScript, diff, Expo configuration, export, and focused scenario checks. Use after implementing code, before delivery, or when the user asks to validate the app.
+description: Verifies MealBuddy changes with risk-based TypeScript, diff, Expo configuration, export, and focused scenario checks. Use after implementing app code (src/, supabase/, app.json, native config), before delivery, or when the user asks to validate the app. Not for the promo video pipeline (ad-studio/, advertising/, ad-media/).
 ---
 
 # Verify MealBuddy Changes

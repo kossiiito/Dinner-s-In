@@ -1,7 +1,6 @@
 ---
-description: Visual quality bar for MealBuddy screens — copy, spacing, buttons, depth, and loading states
-globs: src/**/*.tsx
-alwaysApply: false
+paths:
+  - "src/**/*.tsx"
 ---
 
 # UI/UX standards

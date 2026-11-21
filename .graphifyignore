@@ -1,0 +1,6 @@
+# Finished social-ad screenshots, voice cache, previews, and videos.
+# The generator stays at scripts/make_social_ad.py and still reads this folder.
+ad-media/
+
+# App images stay in assets/ for Expo. They are not part of the knowledge graph.
+assets/

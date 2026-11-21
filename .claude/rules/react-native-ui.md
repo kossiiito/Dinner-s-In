@@ -1,7 +1,6 @@
 ---
-description: React Native UI, styling, accessibility, and navigation conventions
-globs: "src/**/*.{ts,tsx}"
-alwaysApply: false
+paths:
+  - "src/**/*.{ts,tsx}"
 ---
 
 # React Native UI
@@ -13,7 +12,7 @@ alwaysApply: false
 - Use typed React Navigation route definitions. Do not hardcode routes or change tab identity, order, labels, or behavior incidentally.
 - Reuse tokens from `src/shared/theme` for colors, spacing, typography, radii, and shadows.
 - Follow the existing themed `StyleSheet` convention. NativeWind is installed but not wired into Babel or Metro; do not replace existing styling with `className` unless the user asks or the file already uses it.
-- Visual copy, the 4px spacing scale, button hierarchy, depth, and empty or loading states follow `15-ui-ux-standards.mdc`.
+- Visual copy, the 4px spacing scale, button hierarchy, depth, and empty or loading states follow `.claude/rules/ui-ux-standards.md`.
 - Treat light and dark mode as separate palettes; preserve surface, border, text, and semantic-status contrast.
 - Inline styles are reserved for dynamic, animated, platform-specific, or library-required values.
 - Give images explicit dimensions and an appropriate resize mode. Store local assets under `assets`; never embed large base64 images.

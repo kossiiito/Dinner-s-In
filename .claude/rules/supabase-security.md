@@ -1,7 +1,8 @@
 ---
-description: Supabase, authentication, Edge Function, migration, and data safety rules
-globs: "{supabase,src/shared/api,src/features/auth,src/features/family,src/features/nutrition,src/features/preferences}/**/*.{ts,tsx,sql}"
-alwaysApply: false
+paths:
+  - "supabase/**/*"
+  - "src/shared/api/**/*"
+  - "src/features/{auth,family,nutrition,preferences}/**/*"
 ---
 
 # Supabase and Security
