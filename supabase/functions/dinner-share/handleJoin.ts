@@ -11,6 +11,9 @@ const corsHeaders = {
 export type { PlanTier };
 export type Admin = ReturnType<typeof createClient>;
 
+// 6 digits: legacy codes, valid until they expire (at most 24h after release).
+const INVITE_CODE_FORMAT = /^(?:[A-HJ-NP-Z2-9]{8}|[0-9]{6})$/;
+
 type JoinSummary = {
   share: { invite_code: string };
 };
@@ -36,6 +39,8 @@ export async function handleJoin<T extends JoinSummary>(
 ): Promise<Response> {
   const inviteCode = rawCode.trim().toUpperCase();
   if (!inviteCode) return jsonResponse({ error: 'invite_code_required' }, 400);
+  // A malformed code cannot match a share, so it does not spend an attempt.
+  if (!INVITE_CODE_FORMAT.test(inviteCode)) return jsonResponse({ error: 'invalid_invite_code' }, 400);
 
   // The untyped service client types rpc args as undefined.
   const { data: allowed, error: attemptError } = await admin.rpc('record_dinner_share_join_attempt', {
@@ -54,7 +59,13 @@ export async function handleJoin<T extends JoinSummary>(
     const quota = dinnerShareQuotaResponse(error, tier);
     if (quota) throw quota;
     const message = error?.message ?? 'invite_not_found';
-    const status = message.includes('not_found') ? 404 : message.includes('expired') || message.includes('ended') ? 410 : 400;
+    const status = message.includes('not_found')
+      ? 404
+      : message.includes('expired') || message.includes('ended')
+        ? 410
+        : message.includes('share_full')
+          ? 409
+          : 400;
     return jsonResponse({ error: message }, status);
   }
   const summary = await loadSummary(admin, shareId as string);

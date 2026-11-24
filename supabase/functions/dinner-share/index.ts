@@ -10,18 +10,21 @@
  * A client cannot be granted an open SELECT on dinner_shares filtered by
  * invite_code (RLS is row-level, not query-level, so that would leak every
  * other host's active session). This function uses the service role to:
- *   - create   a new session with a unique six-digit invite code (host only)
- *   - join     an existing session by code (validates status + expiry)
+ *   - create   a new session with a unique 8-character invite code (host only)
+ *   - join     an existing session by code (validates status, expiry, cap)
  *   - summary  compute the combined allergy/diet/dislike summary for a session
+ *              (host and members, only while active and unexpired)
  *
  * "leave" and "end" do not need this function. A guest deletes the profiles
  * they attached and then their membership row. The host deletes the
- * dinner_shares row; members and attached profiles cascade with it.
+ * dinner_shares row; members and attached profiles cascade with it. Clients
+ * cannot UPDATE dinner_shares; only this function marks a share ended.
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 import { dinnerShareQuotaArgs, dinnerShareQuotaResponse } from './dinnerShareQuota.ts';
+import { buildSummary } from './buildSummary.ts';
 import { handleJoin } from './handleJoin.ts';
 import { canReadSummary, inviteCodeForViewer } from './summaryAccess.ts';
 
@@ -34,44 +37,6 @@ type PlanTier = 'free' | 'premium';
 type Admin = ReturnType<typeof createClient>;
 
 const SHARE_TTL_HOURS = 24;
-
-type MemberProfileRow = {
-  id: string;
-  display_name: string;
-  kind: string;
-  allergies: string[];
-  dislikes: string[];
-  likes: string[];
-  owner_user_id: string;
-};
-
-type MergedSummary = {
-  allergens: string[];
-  diet_tags: string[];
-  dislikes: string[];
-  likes: string[];
-};
-
-type MemberSummary = {
-  user_id: string;
-  email: string | null;
-  diet_tags: string[];
-  allergens: string[];
-};
-
-type ShareSummaryResponse = {
-  share: {
-    id: string;
-    status: string;
-    invite_code: string;
-    host_user_id: string;
-    expires_at: string | null;
-    created_at: string;
-  };
-  members: MemberSummary[];
-  profiles: Array<Pick<MemberProfileRow, 'id' | 'display_name' | 'kind' | 'allergies' | 'dislikes' | 'likes' | 'owner_user_id'>>;
-  merged: MergedSummary;
-};
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -165,105 +130,6 @@ async function isShareMember(
   };
 }
 
-async function buildSummary(admin: Admin, shareId: string): Promise<ShareSummaryResponse> {
-  const { data: share, error: shareError } = await admin
-    .from('dinner_shares')
-    .select('id, status, invite_code, host_user_id, expires_at, created_at')
-    .eq('id', shareId)
-    .single();
-  if (shareError || !share) throw new Error('share_not_found');
-  if (share.status === 'active' && share.expires_at && new Date(share.expires_at).getTime() <= Date.now()) {
-    await admin.from('dinner_shares').update({ status: 'ended' }).eq('id', shareId).eq('status', 'active');
-    share.status = 'ended';
-  }
-
-  const { data: memberRows, error: membersError } = await admin
-    .from('dinner_share_members')
-    .select('user_id')
-    .eq('share_id', shareId);
-  if (membersError) throw membersError;
-
-  const memberIds = Array.from(new Set([share.host_user_id, ...(memberRows ?? []).map((m) => m.user_id)]));
-
-  const { data: prefRows, error: prefError } = await admin
-    .from('preferences')
-    .select('user_id, diet_tags, allergens')
-    .in('user_id', memberIds);
-  if (prefError) throw prefError;
-
-  const emailByUserId = new Map<string, string | null>();
-  await Promise.all(
-    memberIds.map(async (id) => {
-      try {
-        const { data } = await admin.auth.admin.getUserById(id);
-        emailByUserId.set(id, data?.user?.email ?? null);
-      } catch {
-        emailByUserId.set(id, null);
-      }
-    }),
-  );
-
-  const members: MemberSummary[] = memberIds.map((id) => {
-    const pref = (prefRows ?? []).find((p) => p.user_id === id);
-    return {
-      user_id: id,
-      email: emailByUserId.get(id) ?? null,
-      diet_tags: pref?.diet_tags ?? [],
-      allergens: pref?.allergens ?? [],
-    };
-  });
-
-  const { data: shareProfileRows, error: shareProfileError } = await admin
-    .from('dinner_share_profiles')
-    .select('profile_id')
-    .eq('share_id', shareId);
-  if (shareProfileError) throw shareProfileError;
-
-  const profileIds = (shareProfileRows ?? []).map((r) => r.profile_id);
-  let profiles: MemberProfileRow[] = [];
-  if (profileIds.length > 0) {
-    const { data: profileRows, error: profileError } = await admin
-      .from('member_profiles')
-      .select('id, display_name, kind, allergies, dislikes, likes, owner_user_id')
-      .in('id', profileIds);
-    if (profileError) throw profileError;
-    profiles = profileRows ?? [];
-  }
-
-  const merged: MergedSummary = {
-    allergens: Array.from(new Set(members.flatMap((m) => m.allergens))).sort(),
-    diet_tags: Array.from(new Set(members.flatMap((m) => m.diet_tags))).sort(),
-    dislikes: Array.from(new Set(profiles.flatMap((p) => p.dislikes ?? []))).sort(),
-    likes: Array.from(new Set(profiles.flatMap((p) => p.likes ?? []))).sort(),
-  };
-  // Fold profile allergies (e.g. a child's) into the combined allergen list too.
-  merged.allergens = Array.from(
-    new Set([...merged.allergens, ...profiles.flatMap((p) => p.allergies ?? [])]),
-  ).sort();
-
-  return {
-    share: {
-      id: share.id,
-      status: share.status,
-      invite_code: share.invite_code,
-      host_user_id: share.host_user_id,
-      expires_at: share.expires_at,
-      created_at: share.created_at,
-    },
-    members,
-    profiles: profiles.map((p) => ({
-      id: p.id,
-      display_name: p.display_name,
-      kind: p.kind,
-      allergies: p.allergies ?? [],
-      dislikes: p.dislikes ?? [],
-      likes: p.likes ?? [],
-      owner_user_id: p.owner_user_id,
-    })),
-    merged,
-  };
-}
-
 async function handleCreate(admin: Admin, userId: string, tier: PlanTier): Promise<Response> {
   const expiresAt = new Date(Date.now() + SHARE_TTL_HOURS * 60 * 60 * 1000).toISOString();
   const { data: shareId, error } = await admin.rpc('create_dinner_share_atomic', {
@@ -285,8 +151,18 @@ async function handleSummary(admin: Admin, userId: string, shareId: string): Pro
   if (!access || (!access.isHost && !access.isMember)) {
     return jsonResponse({ error: 'not_a_member' }, 403);
   }
-  // buildSummary reads emails and allergens, so deny before calling it.
+  // buildSummary reads names and allergens, so deny before calling it.
   if (!canReadSummary({ ...access, now: new Date() })) {
+    if (access.status === 'active') {
+      // Expired but not yet marked: record the end so other readers agree.
+      const { error } = await admin
+        .from('dinner_shares')
+        .update({ status: 'ended' } as never)
+        .eq('id', shareId)
+        .eq('status', 'active');
+      // Bookkeeping only: the read is already refused, so still answer 410.
+      if (error) console.error('[dinner-share]', JSON.stringify({ action: 'mark_ended', ...errorMetadata(error) }));
+    }
     return jsonResponse({ error: 'share_ended' }, 410);
   }
   const summary = await buildSummary(admin, shareId);

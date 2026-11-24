@@ -11,13 +11,39 @@ Deno.test('only the host receives the invite code', () => {
   assertEquals(inviteCodeForViewer(false, '781836'), '');
 });
 
-Deno.test('host can read an ended share', () => {
+Deno.test('host cannot read an ended share', () => {
   assertEquals(
     canReadSummary({
       isHost: true,
       isMember: true,
       status: 'ended',
+      expiresAt: inOneHour,
+      now,
+    }),
+    false,
+  );
+});
+
+Deno.test('host cannot read an active share that expired a minute ago', () => {
+  assertEquals(
+    canReadSummary({
+      isHost: true,
+      isMember: true,
+      status: 'active',
       expiresAt: oneMinuteAgo,
+      now,
+    }),
+    false,
+  );
+});
+
+Deno.test('host can read an active share that has not expired', () => {
+  assertEquals(
+    canReadSummary({
+      isHost: true,
+      isMember: false,
+      status: 'active',
+      expiresAt: inOneHour,
       now,
     }),
     true,

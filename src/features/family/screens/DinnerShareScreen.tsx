@@ -7,6 +7,7 @@ import type { FamilyStackParamList } from '@/app/navigation/types';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { useFamilySelectionStore } from '@/features/family/state/familySelectionStore';
 import { CombinedRestrictions } from '@/features/family/components/CombinedRestrictions';
+import { isInviteCode, normalizeInviteCodeInput } from '@/features/family/inviteCode';
 import { useDinnerShare } from '@/features/family/state/useDinnerShare';
 import { useHouseholdProfiles } from '@/features/family/state/useHouseholdProfiles';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
@@ -69,8 +70,8 @@ export function DinnerShareScreen({ navigation }: Props) {
   };
 
   const handleJoin = () => {
-    const normalizedCode = codeInput.replace(/\D/g, '').slice(0, 6);
-    if (!/^\d{6}$/.test(normalizedCode)) {
+    const normalizedCode = normalizeInviteCodeInput(codeInput);
+    if (!isInviteCode(normalizedCode)) {
       setError(bg.family.invalidCode);
       return;
     }
@@ -84,6 +85,10 @@ export function DinnerShareScreen({ navigation }: Props) {
         const message = e instanceof Error ? e.message : bg.family.invalidCode;
         if (message.includes('join_rate_limited')) {
           setError(bg.family.joinRateLimited);
+          return;
+        }
+        if (message.includes('share_full')) {
+          setError(bg.family.shareFull);
           return;
         }
         if (isQuotaExceededError(message)) {
@@ -183,17 +188,17 @@ export function DinnerShareScreen({ navigation }: Props) {
               <Input
                 placeholder={bg.family.inviteCodePlaceholder}
                 value={codeInput}
-                onChangeText={(v) => setCodeInput(v.replace(/\D/g, '').slice(0, 6))}
+                onChangeText={(v) => setCodeInput(normalizeInviteCodeInput(v))}
                 autoCapitalize="characters"
-                keyboardType="number-pad"
-                maxLength={6}
+                autoCorrect={false}
+                maxLength={8}
                 style={{ marginTop: spacing.sm }}
               />
               <PrimaryButton
                 title={isJoining ? bg.family.joining : bg.family.join}
                 variant="brass"
                 loading={isJoining}
-                disabled={!/^\d{6}$/.test(codeInput)}
+                disabled={!isInviteCode(codeInput)}
                 onPress={handleJoin}
                 style={{ marginTop: spacing.md }}
               />
@@ -228,7 +233,7 @@ export function DinnerShareScreen({ navigation }: Props) {
                 <View key={m.userId} style={styles.memberRow}>
                   <Ionicons name="person-circle-outline" size={20} color={palette.textMuted} />
                   <AppText variant="muted" style={{ flex: 1 }}>
-                    {m.email ?? m.userId.slice(0, 8)} ({m.userId === summary.share.hostUserId ? bg.family.hostLabel : bg.family.guestLabel})
+                    {m.displayName ?? bg.family.unnamedMember} ({m.userId === summary.share.hostUserId ? bg.family.hostLabel : bg.family.guestLabel})
                   </AppText>
                 </View>
               ))}

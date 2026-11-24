@@ -31,20 +31,16 @@ export type MemberProfileInput = {
 
 export type DinnerShareStatus = 'active' | 'ended';
 
+/** Partners see a name only; health lists arrive merged, never per person. */
 export type DinnerShareMemberSummary = {
   userId: string;
-  email: string | null;
-  dietTags: string[];
-  allergens: string[];
+  displayName: string | null;
 };
 
 export type DinnerShareProfileSummary = {
   id: string;
   displayName: string;
   kind: MemberProfileKind;
-  allergies: string[];
-  dislikes: string[];
-  likes: string[];
   ownerUserId: string;
 };
 

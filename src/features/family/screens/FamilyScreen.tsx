@@ -11,6 +11,7 @@ import { useProfileAvatarStore } from '@/features/family/state/profileAvatarStor
 import { useHouseholdProfiles } from '@/features/family/state/useHouseholdProfiles';
 import type { MemberProfileInput, MemberProfileKind } from '@/features/family/types';
 import { CombinedRestrictions } from '@/features/family/components/CombinedRestrictions';
+import { isInviteCode, normalizeInviteCodeInput } from '@/features/family/inviteCode';
 import { HouseholdProfileForm } from '@/features/family/components/HouseholdProfileForm';
 import { ProfileAvatar } from '@/features/family/components/ProfileAvatar';
 import {
@@ -101,8 +102,8 @@ export function FamilyScreen({ navigation }: Props) {
     });
   };
   const handleJoin = () => {
-    const normalizedCode = code.replace(/\D/g, '').slice(0, 6);
-    if (!/^\d{6}$/.test(normalizedCode)) {
+    const normalizedCode = normalizeInviteCodeInput(code);
+    if (!isInviteCode(normalizedCode)) {
       setError(bg.family.invalidCode);
       return;
     }
@@ -111,6 +112,10 @@ export function FamilyScreen({ navigation }: Props) {
       const message = errorMessage(cause, bg.family.invalidCode);
       if (message.includes('join_rate_limited')) {
         setError(bg.family.joinRateLimited);
+        return;
+      }
+      if (message.includes('share_full')) {
+        setError(bg.family.shareFull);
         return;
       }
       if (isQuotaExceededError(message)) openPaywall(); else setError(message);
@@ -164,7 +169,7 @@ export function FamilyScreen({ navigation }: Props) {
   };
   const attached = new Set((share.summary?.profiles ?? []).map((profile) => profile.id));
   const isHost = Boolean(share.summary && userId && share.summary.share.hostUserId === userId);
-  const codeReady = /^\d{6}$/.test(code);
+  const codeReady = isInviteCode(code);
 
   return (
     <Screen padded edges={['left', 'right']}>
@@ -271,10 +276,10 @@ export function FamilyScreen({ navigation }: Props) {
                 <Input
                   placeholder={bg.family.inviteCodePlaceholder}
                   value={code}
-                  onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))}
+                  onChangeText={(value) => setCode(normalizeInviteCodeInput(value))}
                   autoCapitalize="characters"
-                  keyboardType="number-pad"
-                  maxLength={6}
+                  autoCorrect={false}
+                  maxLength={8}
                 />
               </View>
               <PrimaryButton
@@ -293,7 +298,7 @@ export function FamilyScreen({ navigation }: Props) {
           {isHost ? <AppText variant="title" style={styles.inviteCode}>{share.summary.share.inviteCode}</AppText> : null}
           {isHost ? <AppText variant="caption">{bg.family.shareCodeHint}</AppText> : null}
           <AppText variant="subtitle" style={styles.blockGap}>{bg.family.membersTitle}</AppText>
-          {share.summary.members.map((member) => <AppText key={member.userId} variant="muted">{member.email ?? member.userId.slice(0, 8)} ({member.userId === share.summary?.share.hostUserId ? bg.family.hostLabel : bg.family.guestLabel})</AppText>)}
+          {share.summary.members.map((member) => <AppText key={member.userId} variant="muted">{member.displayName ?? bg.family.unnamedMember} ({member.userId === share.summary?.share.hostUserId ? bg.family.hostLabel : bg.family.guestLabel})</AppText>)}
           <CombinedRestrictions merged={share.summary.merged} style={styles.blockGap} />
           {profilesQuery.profiles.length > 0 ? <View style={styles.blockGap}><AppText variant="subtitle">{bg.family.includeProfiles}</AppText>{profilesQuery.profiles.map((profile) => <View key={profile.id} style={styles.toggle}><AppText variant="muted" style={styles.toggleLabel}>{profile.displayName}</AppText><PrimaryButton title={attached.has(profile.id) ? '✓' : '+'} compact variant={attached.has(profile.id) ? 'secondary' : 'ghost'} onPress={() => { setError(null); const shareId = share.summary!.share.id; const action = attached.has(profile.id) ? share.detachProfile(shareId, profile.id) : share.attachProfile(shareId, profile.id); void action.catch((cause: unknown) => setError(errorMessage(cause))); }} /></View>)}</View> : null}
           {isHost ? <PrimaryButton title={bg.family.goToSuggestions} onPress={() => navigation.getParent()?.navigate('Suggestions' as never)} style={styles.blockGap} /> : null}

@@ -18,14 +18,11 @@ type EdgeSummaryResponse = {
     expires_at: string | null;
     created_at: string;
   };
-  members: Array<{ user_id: string; email: string | null; diet_tags: string[]; allergens: string[] }>;
+  members: Array<{ user_id: string; display_name: string | null }>;
   profiles: Array<{
     id: string;
     display_name: string;
     kind: string;
-    allergies: string[];
-    dislikes: string[];
-    likes: string[];
     owner_user_id: string;
   }>;
   merged: { allergens: string[]; diet_tags: string[]; dislikes: string[]; likes: string[] };
@@ -84,17 +81,12 @@ function fromEdgeSummary(raw: EdgeSummaryResponse): DinnerShareSummary {
     },
     members: raw.members.map((m) => ({
       userId: m.user_id,
-      email: m.email,
-      dietTags: m.diet_tags ?? [],
-      allergens: m.allergens ?? [],
+      displayName: m.display_name ?? null,
     })),
     profiles: raw.profiles.map((p) => ({
       id: p.id,
       displayName: p.display_name,
       kind: p.kind as DinnerShareSummary['profiles'][number]['kind'],
-      allergies: p.allergies ?? [],
-      dislikes: p.dislikes ?? [],
-      likes: p.likes ?? [],
       ownerUserId: p.owner_user_id,
     })),
     merged: {

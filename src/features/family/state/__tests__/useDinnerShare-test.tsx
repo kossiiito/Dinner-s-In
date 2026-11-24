@@ -41,7 +41,7 @@ jest.mock('@/shared/api/supabase', () => ({
 function shareEndedInvoke() {
   return Promise.resolve({
     data: {
-      members: [{ user_id: 'host-1', email: 'host@example.com', diet_tags: [], allergens: ['peanuts'] }],
+      members: [{ user_id: 'host-1', display_name: 'Host' }],
       profiles: [],
       merged: { allergens: ['peanuts'], diet_tags: [], dislikes: [], likes: [] },
     },
