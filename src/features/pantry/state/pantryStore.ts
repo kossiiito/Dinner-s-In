@@ -68,7 +68,11 @@ function roundQuantity(value: number): number {
 
 const genId = () => Math.random().toString(36).slice(2, 10);
 
-/** Sum only when the units match or convert (g/kg, ml/l). Otherwise keep the existing amount. */
+/**
+ * Sum only when the units match or convert (g/kg, ml/l), or when both are unitless. When
+ * the existing row has no quantity or no unit, the incoming amount replaces it, so a receipt
+ * "milk 1 l" is not lost on a bare "milk". Two real but incompatible units keep the existing amount.
+ */
 export function mergePantryQuantity(
   existing: Pick<PantryItem, 'quantity' | 'unit'>,
   incoming: Pick<PantryItem, 'quantity' | 'unit'>,
@@ -76,14 +80,14 @@ export function mergePantryQuantity(
   const kept = { quantity: existing.quantity, unit: existing.unit };
   const existingUnit = canonicalUnit(existing.unit);
   const incomingUnit = canonicalUnit(incoming.unit);
-  if (
-    !existingUnit ||
-    !incomingUnit ||
-    existing.quantity == null ||
-    incoming.quantity == null
-  ) {
-    return kept;
+  if (incoming.quantity == null) return kept;
+  if (existing.quantity != null && !existingUnit && !incomingUnit) {
+    return { quantity: roundQuantity(existing.quantity + incoming.quantity), unit: existing.unit };
   }
+  if (existing.quantity == null || !existingUnit) {
+    return { quantity: incoming.quantity, unit: incoming.unit };
+  }
+  if (!incomingUnit) return kept;
 
   const scale = unitScale(existingUnit, incomingUnit);
   if (!scale) return kept;

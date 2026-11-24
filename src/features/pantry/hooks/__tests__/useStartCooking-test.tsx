@@ -214,6 +214,68 @@ describe('useStartCooking pool events', () => {
     );
   });
 
+  test('reports a failed sync and does not send cooked when every deduction fails', async () => {
+    mockUpdateItemAndSync.mockRejectedValue(new Error('offline'));
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+
+    await act(async () => {
+      result.current.startCooking([{ name: 'Pasta', amount: 50, unit: 'g' }], {
+        title: 'Tomato pasta',
+        steps: ['Boil the pasta.'],
+        poolRecipeId: POOL_RECIPE_ID,
+      });
+    });
+    await act(async () => {
+      confirmCooking();
+    });
+
+    await waitFor(() =>
+      expect(showAppDialogMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ message: bg.suggestions.startCookingSyncFailed }),
+      ),
+    );
+    expect(cookingEvents()).toEqual(['started_cooking']);
+  });
+
+  test('names the items that failed to sync and counts only the real deductions', async () => {
+    usePantryStore.setState({
+      items: [
+        { id: 'pasta', name: 'Pasta', quantity: 200, unit: 'g' },
+        { id: 'rice', name: 'Rice', quantity: 500, unit: 'g' },
+      ],
+    });
+    mockUpdateItemAndSync.mockImplementation(async (id: string) => {
+      if (id === 'pasta') throw new Error('offline');
+    });
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+
+    await act(async () => {
+      result.current.startCooking(
+        [
+          { name: 'Pasta', amount: 50, unit: 'g' },
+          { name: 'Rice', amount: 100, unit: 'g' },
+        ],
+        { title: 'Pasta and rice', steps: ['Cook.'], poolRecipeId: POOL_RECIPE_ID },
+      );
+    });
+    await act(async () => {
+      confirmCooking();
+    });
+
+    await waitFor(() =>
+      expect(showAppDialogMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          message: bg.suggestions.startCookingSyncPartial
+            .replace('{count}', '1')
+            .replace('{names}', 'Pasta'),
+        }),
+      ),
+    );
+    expect(cookingEvents()).toEqual(['started_cooking', 'cooked']);
+  });
+
   test('does not send cooked when nothing is deducted', async () => {
     usePantryStore.setState({ items: [] });
     const { result } = await renderHook(() => useStartCooking());

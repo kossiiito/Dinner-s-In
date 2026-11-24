@@ -220,6 +220,8 @@ export const bg = {
     startCookingSuccess: '{count} pantry items updated.',
     startCookingPartial: 'Updated pantry. Not found: {names}',
     startCookingNothing: 'None of these ingredients were found in your pantry.',
+    startCookingSyncPartial: '{count} pantry items updated. Could not update: {names}',
+    startCookingSyncFailed: 'Could not update your pantry. Check your connection and try again.',
     nutritionPer100g: 'Nutrition per 100g',
     calories: 'Calories',
     protein: 'Protein',

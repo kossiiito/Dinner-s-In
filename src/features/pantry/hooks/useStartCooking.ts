@@ -3,6 +3,10 @@ import { useCallback, useState } from 'react';
 import { useNutritionLogs } from '@/features/nutrition/hooks/useNutritionLogs';
 import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
 import { usePantryStore } from '@/features/pantry/state/pantryStore';
+import {
+  applyPlannedDeductions,
+  summarizeCooking,
+} from '@/features/pantry/utils/applyDeductions';
 import { planRecipeDeductions } from '@/features/pantry/utils/deductRecipeIngredients';
 import { isRecipeSafeForRestrictions } from '@/features/safety/allergenValidator';
 import { useActiveAllergenRestrictions } from '@/features/safety/useActiveAllergenRestrictions';
@@ -60,14 +64,16 @@ export function useStartCooking() {
         return;
       }
 
-      for (const action of actions) {
-        if (action.action === 'remove') {
-          await removeItemAndSync(action.pantryItemId).catch(() => undefined);
-        } else {
-          await updateItemAndSync(action.pantryItemId, { quantity: action.newQuantity }).catch(
-            () => undefined,
-          );
-        }
+      const { applied, failed } = await applyPlannedDeductions(actions, {
+        remove: removeItemAndSync,
+        update: updateItemAndSync,
+      });
+      const summary = summarizeCooking({ applied, failed, skipped });
+
+      // Nothing was deducted: leave the meal unrecorded so a retry does not log it twice.
+      if (!summary.cooked) {
+        showAppDialog({ title: bg.suggestions.startCookingTitle, message: summary.message });
+        return;
       }
 
       recordRecipeInteraction({
@@ -79,22 +85,10 @@ export function useStartCooking() {
       const logged = await logMealNutrition(recipe);
       const mealLoggedSuffix = logged ? `\n\n${bg.suggestions.mealLogged}` : '';
 
-      const deductedNames = actions.map((a) => a.name);
-      if (skipped.length > 0) {
-        showAppDialog({
-          title: bg.suggestions.startCookingTitle,
-          message:
-            bg.suggestions.startCookingPartial.replace('{names}', skipped.join(', ')) +
-            mealLoggedSuffix,
-        });
-      } else {
-        showAppDialog({
-          title: bg.suggestions.startCookingTitle,
-          message:
-            bg.suggestions.startCookingSuccess.replace('{count}', String(deductedNames.length)) +
-            mealLoggedSuffix,
-        });
-      }
+      showAppDialog({
+        title: bg.suggestions.startCookingTitle,
+        message: summary.message + mealLoggedSuffix,
+      });
       void recordFreemiumAction('start_cooking');
     },
     [logMealNutrition, removeItemAndSync, updateItemAndSync],
