@@ -1,7 +1,7 @@
 /**
  * Removes pantry foods the user cannot eat before they are shown to the model.
  * A restriction label maps to a group only by an exact normalized name or synonym.
- * Pantry text then matches on a letter boundary, with one optional trailing s,
+ * Pantry text then matches on a letter boundary with the endings in inflectedTerm,
  * so `egg` misses eggplant, `nut` misses coconut, and `butter` misses butternut.
  * Foods that also belong to a second group live in DERIVED_ALLERGEN_TERMS,
  * not in that other group's synonym list.
@@ -33,6 +33,11 @@ export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
     'лешници',
     'шамфъстък',
     'фисташ',
+    'фисташки',
+    'ядки',
+    'ядка',
+    'ореха',
+    'орехът',
   ],
   gluten: [
     'gluten',
@@ -45,11 +50,21 @@ export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
     'semolina',
     'bulgur',
     'couscous',
+    'spelt',
+    'breadcrumb',
+    'panko',
+    'spaghetti',
+    'macaroni',
     'глютен',
+    'глутен',
     'пшеница',
     'пшенично',
     'брашно',
     'хляб',
+    'хляба',
+    'хлябът',
+    'кускус',
+    'галета',
     'макарони',
     'спагети',
   ],
@@ -71,6 +86,16 @@ export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
     'paneer',
     'ghee',
     'buttermilk',
+    'mascarpone',
+    'halloumi',
+    'kefir',
+    'casein',
+    'caseinate',
+    'gouda',
+    'brie',
+    'camembert',
+    'gruyere',
+    'creme fraiche',
     'мляко',
     'млечен',
     'млечни',
@@ -81,8 +106,12 @@ export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
     'сметана',
     'кисело мляко',
     'йогурт',
+    'кефир',
+    'маскарпоне',
+    'халуми',
+    'казеин',
   ],
-  eggs: ['egg', 'eggs', 'eggwhite', 'egg white', 'яйце', 'яйца', 'жълтък', 'белтък'],
+  eggs: ['egg', 'eggs', 'eggwhite', 'egg white', 'яйце', 'яйца', 'яйцето', 'яйцата', 'жълтък', 'белтък'],
   fish: [
     'fish',
     'salmon',
@@ -92,13 +121,19 @@ export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
     'sardine',
     'anchovy',
     'haddock',
+    'mackerel',
+    'herring',
+    'tilapia',
+    'halibut',
     'риба',
+    'рибата',
     'риби',
     'сьомга',
     'тон',
     'скумрия',
     'треска',
     'пъстърва',
+    'аншоа',
   ],
   shellfish: [
     'shellfish',
@@ -116,6 +151,8 @@ export const ALLERGEN_KEYWORDS: Record<string, string[]> = {
     'рак',
     'раци',
     'миди',
+    'мидите',
+    'раците',
     'стриди',
     'омар',
   ],
@@ -138,6 +175,20 @@ export const DERIVED_ALLERGEN_TERMS: Record<string, string[]> = {
   'soy sauce': ['soy', 'gluten'],
   'soya sauce': ['soy', 'gluten'],
   'sesame oil': ['sesame'],
+  oat: ['gluten'],
+  oatmeal: ['gluten'],
+  овес: ['gluten'],
+  овесен: ['gluten'],
+  овесено: ['gluten'],
+  noodle: ['gluten'],
+  юфка: ['gluten'],
+  tortilla: ['gluten'],
+  cracker: ['gluten'],
+  breaded: ['gluten'],
+  pastry: ['gluten'],
+  beer: ['gluten'],
+  бира: ['gluten'],
+  custard: ['dairy', 'eggs'],
 };
 
 const MIN_TERM_LENGTH = 3;
@@ -188,7 +239,31 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Case-insensitive match on a letter/number boundary, with one optional trailing s. */
+const INFLECTION_MIN_LENGTH = 5;
+
+/**
+ * Terms of 5+ letters also match English plurals and Bulgarian plural and
+ * definite-article endings. The endings are a fixed list, not any suffix, so
+ * butter misses butternut and bread misses breadfruit. Shorter terms keep one
+ * optional s, so egg misses eggplant and тон misses тонове.
+ */
+function inflectedTerm(needle: string): string {
+  const escaped = escapeRegExp(needle);
+  if (needle.length < INFLECTION_MIN_LENGTH) return `${escaped}s?`;
+  if (/\p{Script=Cyrillic}$/u.test(needle)) return `${escaped}(?:ите|та|то|те|ът|ят|а|я|и)?`;
+  if (needle.endsWith('y')) return `(?:${escaped}s?|${escapeRegExp(needle.slice(0, -1))}ies)`;
+  return `${escaped}(?:es|s)?`;
+}
+
+/** Bulgarian calls oat flakes and seeds "ядки"; keep the head word and drop the nut word. */
+const SEED_KERNEL_PHRASE =
+  /(?<![\p{L}\p{N}])(овесени|слънчогледови|тиквени|ленени)\s+ядк(?:ите|и|а)(?![\p{L}\p{N}])/gu;
+
+function hideSeedKernels(text: string): string {
+  return text.replace(SEED_KERNEL_PHRASE, '$1');
+}
+
+/** Case-insensitive match on a letter/number boundary, with the endings in inflectedTerm. */
 export function textContainsRestrictionTerm(text: string, term: string): boolean {
   const haystack = normalizeRestrictionText(text);
   const needle = normalizeRestrictionText(term);
@@ -196,8 +271,8 @@ export function textContainsRestrictionTerm(text: string, term: string): boolean
   if (needle.length < MIN_TERM_LENGTH) {
     return haystack === needle || haystack.split(/\s+/).includes(needle);
   }
-  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(needle)}s?(?![\\p{L}\\p{N}])`, 'u');
-  return pattern.test(haystack);
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${inflectedTerm(needle)}(?![\\p{L}\\p{N}])`, 'u');
+  return pattern.test(hideSeedKernels(haystack));
 }
 
 export function findCanonicalGroup(term: string): string | null {
@@ -320,6 +395,17 @@ export function boundedRequestStrings(
     unique.push(trimmed);
   }
   return unique.sort();
+}
+
+/** Body and family-profile exclusions, bounded like the other request lists. */
+export function requestExcludedIngredients(bodyValue: unknown, extraValue: unknown): string[] {
+  const merged: string[] = [];
+  for (const value of [bodyValue, extraValue]) {
+    const bounded = boundedRequestStrings(value);
+    if (bounded === null) throw new PayloadTooLargeError();
+    merged.push(...bounded);
+  }
+  return normalizeRestrictionList(merged);
 }
 
 function parsePantryEntry(entry: unknown): PantryInput | null | 'over' {

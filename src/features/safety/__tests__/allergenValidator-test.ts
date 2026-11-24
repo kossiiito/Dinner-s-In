@@ -49,6 +49,58 @@ describe('allergenValidator', () => {
     expect(findAllergenViolations(['Soy sauce'], ['Wheat']).length).toBeGreaterThan(0);
   });
 
+  test.each([
+    ['Gluten', 'Breadcrumbs'],
+    ['Fish', 'Anchovies'],
+    ['Dairy', 'млякото'],
+    ['мляко', 'Добавете млякото'],
+    ['Eggs', 'яйцата'],
+    ['Shellfish', 'скаридите'],
+    ['Tree nuts', 'орехите'],
+    ['Dairy', 'сиренето'],
+    ['Gluten', 'пшеницата'],
+    ['Gluten', 'Овесено мляко'],
+    ['Gluten', 'овесена каша'],
+    ['Gluten', 'овесени ядки'],
+    ['Gluten', 'Breaded chicken'],
+  ])('%s matches the inflected or compound form %s', (restriction, text) => {
+    expect(findAllergenViolations([text], [restriction])).toEqual([`${restriction} → ${text}`]);
+  });
+
+  test.each([
+    ['Dairy', ['Mascarpone', 'Halloumi', 'Kefir', 'Sodium caseinate', 'Gouda', 'Vanilla custard', 'бяло сирене', 'кефир']],
+    ['Gluten', ['Rolled oats', 'Egg noodles', 'Flour tortilla', 'Crackers', 'Beer', 'Spelt', 'Panko', 'кускус']],
+    ['Tree nuts', ['Печени ядки']],
+    ['Fish', ['аншоа', 'Smoked mackerel']],
+    ['Eggs', ['Vanilla custard']],
+  ])('%s covers the audit vocabulary', (restriction, foods) => {
+    expect(findAllergenViolations(foods, [restriction])).toHaveLength(foods.length);
+  });
+
+  test('Bulgarian labels for gluten and nuts expand to the whole group', () => {
+    expect(findAllergenViolations(['хляб'], ['глутен'])).toEqual(['глутен → хляб']);
+    expect(findAllergenViolations(['бадеми'], ['ядки'])).toEqual(['ядки → бадеми']);
+  });
+
+  test('a food that only may contain an allergen does not widen a user label', () => {
+    expect(findAllergenViolations(['Bread', 'Pasta'], ['Beer'])).toEqual([]);
+    expect(findAllergenViolations(['Beer'], ['Beer'])).toEqual(['Beer → Beer']);
+  });
+
+  test.each([
+    ['Dairy', 'Butternut squash'],
+    ['Eggs', 'Eggplant'],
+    ['Tree nuts', 'Coconut'],
+    ['Gluten', 'Breadfruit'],
+    ['Dairy', 'Cheesecloth'],
+    ['Shellfish', 'Crabapple'],
+    ['Gluten', 'Tomato paste'],
+    ['Dairy', 'маслини'],
+    ['Fish', 'Тонове'],
+  ])('%s does not match %s', (restriction, text) => {
+    expect(findAllergenViolations([text], [restriction])).toEqual([]);
+  });
+
   test('matches the server allergen tables', () => {
     expect(ALLERGEN_KEYWORDS).toEqual(SERVER_ALLERGEN_KEYWORDS);
     expect(DERIVED_ALLERGEN_TERMS).toEqual(SERVER_DERIVED_ALLERGEN_TERMS);

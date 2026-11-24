@@ -2,6 +2,9 @@ import { assertEquals } from 'jsr:@std/assert@1';
 
 import {
   boundedRequestStrings,
+  findAllergenViolations,
+  PayloadTooLargeError,
+  requestExcludedIngredients,
   filterSafePantry,
   mergeStoredRestrictions,
   pantrySafetyPrompt,
@@ -206,4 +209,60 @@ Deno.test('pantry_only excludes paneer when dairy is only on the stored row', ()
   const prompt = pantrySafetyPrompt('pantry_only', merged.allergens);
   assertEquals(prompt.includes('CRITICAL DIETARY SAFETY DIRECTIVE'), true);
   assertEquals(prompt.includes('Strict Pantry Mode'), true);
+});
+
+Deno.test('inflected and compound forms of 5+ letter terms match on the server', () => {
+  const cases: Array<[string, string]> = [
+    ['Gluten', 'Breadcrumbs'],
+    ['Fish', 'Anchovies'],
+    ['Dairy', 'млякото'],
+    ['Eggs', 'яйцата'],
+    ['Shellfish', 'скаридите'],
+    ['Tree nuts', 'орехите'],
+    ['глутен', 'хляб'],
+    ['ядки', 'бадеми'],
+    ['Fish', 'аншоа'],
+    ['Gluten', 'Rolled oats'],
+    ['Dairy', 'Mascarpone'],
+    ['Gluten', 'Овесено мляко'],
+    ['Gluten', 'овесена каша'],
+    ['Gluten', 'Breaded chicken'],
+  ];
+  for (const [restriction, text] of cases) {
+    assertEquals(findAllergenViolations([text], [restriction]), [`${restriction} → ${text}`], text);
+  }
+});
+
+Deno.test('suffix matching adds no false positives on the server', () => {
+  const cases: Array<[string, string]> = [
+    ['Dairy', 'Butternut squash'],
+    ['Eggs', 'Eggplant'],
+    ['Tree nuts', 'Coconut'],
+    ['Gluten', 'Breadfruit'],
+    ['Dairy', 'маслини'],
+    ['Fish', 'Тонове'],
+    ['Beer', 'Bread'],
+  ];
+  for (const [restriction, text] of cases) {
+    assertEquals(findAllergenViolations([text], [restriction]), [], text);
+  }
+});
+
+Deno.test('requestExcludedIngredients merges body and family-profile exclusions', () => {
+  assertEquals(requestExcludedIngredients(['Cilantro'], ['Olives', 'cilantro']), ['cilantro', 'olives']);
+  assertEquals(requestExcludedIngredients(undefined, ['Olives']), ['olives']);
+  assertEquals(requestExcludedIngredients(['Olives'], 'not a list'), ['olives']);
+  assertEquals(requestExcludedIngredients(undefined, undefined), []);
+  assertEquals(requestExcludedIngredients([], ['  ']), []);
+});
+
+Deno.test('requestExcludedIngredients rejects an oversized family-profile list', () => {
+  const tooMany = Array.from({ length: 41 }, (_, index) => `item${index}`);
+  let thrown: unknown = null;
+  try {
+    requestExcludedIngredients([], tooMany);
+  } catch (error) {
+    thrown = error;
+  }
+  assertEquals(thrown instanceof PayloadTooLargeError, true);
 });

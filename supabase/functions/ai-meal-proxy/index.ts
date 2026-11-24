@@ -25,6 +25,7 @@ import {
   findAllergenViolations,
   mergeStoredRestrictions,
   normalizeRestrictionList,
+  requestExcludedIngredients,
   pantrySafetyPrompt,
   boundedRequestStrings,
   parsePantryIngredients,
@@ -1415,8 +1416,11 @@ Deno.serve(async (req) => {
     // Premium: an active "Share a dinner" session id whose combined restrictions to fold in.
     const sharedPreferences: Record<string, unknown> =
       body.shared_preferences && typeof body.shared_preferences === 'object' ? body.shared_preferences : {};
-    const excludedIngredients = normalizeRestrictionList(
-      dedupeStrings(body.excludedIngredients, REQUEST_STRING_LIMIT),
+    // Generation and its allergen post-check read only `preferences`, so the
+    // profile exclusions must live there too, not only in extraRestrictions.
+    const excludedIngredients = requestExcludedIngredients(
+      body.excludedIngredients,
+      extraRestrictions.excludedIngredients,
     );
     if (excludedIngredients.length > 0) preferences.excluded_ingredients = excludedIngredients;
 

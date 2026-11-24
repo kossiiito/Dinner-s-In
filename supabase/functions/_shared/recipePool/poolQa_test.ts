@@ -72,12 +72,21 @@ Deno.test('a mapping blocker fails QA', () => {
 });
 
 Deno.test('core count must be between 1 and 6', () => {
-  assertEquals(poolQaReasons(input({ lines: [line(0, 'salt', 'staple')] })), ['core_count']);
-  const seven = Array.from({ length: 7 }, (_, index) => ({
-    ...line(index, 'tomato', 'core'),
-    ingredient_slug: slug(`core_${index}`),
-  }));
+  const saltOnly = { title: 'Salted water', steps: ['Salt the water.'], ingredientNames: ['salt'] };
+  assertEquals(poolQaReasons(input({ ...saltOnly, lines: [line(0, 'salt', 'staple')] })), ['core_count']);
+  const seven = [
+    line(0, 'spaghetti', 'core'),
+    ...Array.from({ length: 6 }, (_, index) => ({
+      ...line(index + 1, 'tomato', 'core'),
+      ingredient_slug: slug(`core_${index}`),
+    })),
+  ];
   assertEquals(poolQaReasons(input({ lines: seven })), ['core_count']);
+});
+
+Deno.test('spaghetti in the text without a gluten line fails allergen text QA', () => {
+  const noPastaLine = [line(0, 'tomato', 'core'), line(1, 'salt', 'staple')];
+  assertEquals(poolQaReasons(input({ lines: noPastaLine })), ['allergen_text_mismatch']);
 });
 
 Deno.test('an unused ingredient is a culinary violation', () => {
