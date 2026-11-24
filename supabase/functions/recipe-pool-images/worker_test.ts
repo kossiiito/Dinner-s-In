@@ -2,7 +2,6 @@ import { assert, assertEquals, assertRejects } from 'jsr:@std/assert@1';
 
 import {
   generatePoolImage,
-  isAuthorized,
   parseDailyCap,
   runPoolImageBatch,
   type WorkerClient,
@@ -88,15 +87,6 @@ Deno.test('parseDailyCap accepts only positive integers', () => {
   assertEquals(parseDailyCap(' 20 '), 20);
 });
 
-Deno.test('isAuthorized compares the bearer secret exactly', () => {
-  assert(isAuthorized('Bearer s3cret', 's3cret'));
-  assert(!isAuthorized('Bearer s3cret!', 's3cret'));
-  assert(!isAuthorized('Bearer s3cre', 's3cret'));
-  assert(!isAuthorized('s3cret', 's3cret'));
-  assert(!isAuthorized(null, 's3cret'));
-  assert(!isAuthorized('Bearer ', ''));
-  assert(!isAuthorized('Bearer anything', undefined));
-});
 
 Deno.test('batch is off with no cap and touches nothing', async () => {
   const { client, rpcs } = fake();

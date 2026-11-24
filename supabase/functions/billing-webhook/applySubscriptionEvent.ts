@@ -50,9 +50,16 @@ function stamp(
   };
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** App users are Supabase auth ids; anything else ($RCAnonymousID:..., aliases) has no row. */
+export function isUuid(value: string): boolean {
+  return UUID.test(value);
+}
+
 function transferRecipient(event: RevenueCatWebhookEvent, sourceId: string): string | null {
   const targets = (event.transferred_to ?? []).filter((id) => id !== sourceId);
-  return targets.find((id) => !id.startsWith('$RCAnonymousID:')) ?? null;
+  return targets.find(isUuid) ?? null;
 }
 
 export function applySubscriptionEvent(

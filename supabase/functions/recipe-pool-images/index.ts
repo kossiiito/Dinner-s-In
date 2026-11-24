@@ -8,9 +8,9 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
+import { isAuthorized } from '../_shared/bearerAuth.ts';
 import {
   generatePoolImage,
-  isAuthorized,
   parseDailyCap,
   runPoolImageBatch,
   type WorkerClient,

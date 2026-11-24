@@ -3,8 +3,8 @@ import { assertEquals } from 'jsr:@std/assert@1';
 import { applySubscriptionEvent, type StoredSubscription } from './applySubscriptionEvent.ts';
 
 const USER = 'user-1';
-const SOURCE = 'source-user';
-const DEST = 'dest-user';
+const SOURCE = '5a000000-0000-4000-8000-000000000001';
+const DEST = 'de000000-0000-4000-8000-000000000002';
 const T1 = 1_700_000_000_000;
 const T2 = 1_700_000_100_000;
 const T3 = 1_700_000_200_000;
@@ -153,4 +153,17 @@ Deno.test('BILLING_ISSUE does not replace a future premium row', () => {
 
   assertEquals(next, null);
   assertEquals(current.status, 'active');
+});
+
+Deno.test('TRANSFER to a non-UUID id expires the source instead of moving it there', () => {
+  const current = row({ user_id: SOURCE, status: 'active', event_id: 'evt-old' });
+  const next = applySubscriptionEvent(current, {
+    id: 'evt-alias',
+    type: 'TRANSFER',
+    event_timestamp_ms: T4,
+    transferred_from: [SOURCE],
+    transferred_to: ['custom-alias'],
+  });
+  assertEquals(next?.user_id, SOURCE);
+  assertEquals(next?.status, 'expired');
 });
