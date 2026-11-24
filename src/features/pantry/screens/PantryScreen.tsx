@@ -62,9 +62,6 @@ type Props = BottomTabScreenProps<MainTabParamList, 'Pantry'>;
 const FAB_SIZE = 58;
 const MENU_CLOSE_MS = 160;
 const hasNativeBlurView = Boolean(UIManager.getViewManagerConfig('ExpoBlurView'));
-const LIGHT_SCRIM = 'rgba(15, 23, 42, 0.28)';
-const DARK_SCRIM = 'rgba(0, 0, 0, 0.45)';
-const SOLID_SCRIM = 'rgba(15, 23, 42, 0.48)';
 const FILTERS: readonly { id: PantryListFilter; label: string }[] = [
   { id: 'all', label: bg.pantry.filterAll },
   { id: 'expiring', label: bg.pantry.filterExpiring },
@@ -74,8 +71,8 @@ const FILTERS: readonly { id: PantryListFilter; label: string }[] = [
 ];
 
 function AddMenuBackdrop({ opacity }: { opacity: Animated.Value }) {
-  const { scheme } = useAppTheme();
-  const scrim = hasNativeBlurView ? (scheme === 'dark' ? DARK_SCRIM : LIGHT_SCRIM) : SOLID_SCRIM;
+  const { palette, scheme } = useAppTheme();
+  const scrim = hasNativeBlurView ? palette.scrimBlur : palette.scrim;
 
   return (
     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]}>
@@ -196,7 +193,7 @@ export function PantryRow({
           onPress={onRemove}
           style={[styles.deleteAction, { backgroundColor: palette.danger }]}
         >
-          <AppText style={styles.deleteLabel}>{bg.pantry.remove}</AppText>
+          <AppText style={[styles.deleteLabel, { color: palette.onGradient }]}>{bg.pantry.remove}</AppText>
         </RectButton>
       )}
     >
@@ -792,7 +789,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  deleteLabel: { color: '#fff', fontWeight: '700' },
+  deleteLabel: { fontWeight: '700' },
   fabArea: { position: 'absolute', width: FAB_SIZE, height: FAB_SIZE, zIndex: 6 },
   fabCluster: { position: 'absolute', alignItems: 'flex-end', zIndex: 6 },
   fabMenu: {

@@ -199,11 +199,11 @@ export function PaywallScreen(_props: Props) {
 
           >
 
-            <MaterialCommunityIcons name="crown" size={48} color="#FFFFFF" />
+            <MaterialCommunityIcons name="crown" size={48} color={palette.onGradient} />
 
-            <AppText style={styles.heroTitle}>{bg.paywall.title}</AppText>
+            <AppText style={[styles.heroTitle, { color: palette.onGradient }]}>{bg.paywall.title}</AppText>
 
-            <AppText style={styles.heroSub}>
+            <AppText style={[styles.heroSub, { color: palette.onGradient }]}>
 
               {bg.paywall.subtitle} {tier === 'premium' ? bg.paywall.premium : bg.paywall.free}
 
@@ -369,9 +369,9 @@ const styles = StyleSheet.create({
 
   hero: { padding: spacing.xl, alignItems: 'center', gap: spacing.sm },
 
-  heroTitle: { ...typography.hero, color: '#FFFFFF' },
+  heroTitle: { ...typography.hero },
 
-  heroSub: { ...typography.caption, color: 'rgba(255,255,255,0.9)', textAlign: 'center' },
+  heroSub: { ...typography.caption, opacity: 0.9, textAlign: 'center' },
 
   compareHeader: { flexDirection: 'row', marginBottom: spacing.sm },
 

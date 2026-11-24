@@ -50,7 +50,7 @@ export function DeleteAccountModal({ visible, onClose, onConfirm, busy, error }:
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, { backgroundColor: palette.scrim }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} />
         <View
           style={[
@@ -130,7 +130,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.45)',
     paddingHorizontal: spacing.lg,
   },
   card: {

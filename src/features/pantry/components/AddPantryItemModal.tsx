@@ -106,7 +106,7 @@ export function AddPantryItemModal({
       <KeyboardAvoidingView
         style={[
           styles.overlay,
-          { paddingTop: Math.max(spacing.lg, insets.top), paddingBottom: Math.max(spacing.lg, insets.bottom) },
+          { backgroundColor: palette.scrim, paddingTop: Math.max(spacing.lg, insets.top), paddingBottom: Math.max(spacing.lg, insets.bottom) },
         ]}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
@@ -243,7 +243,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(0,0,0,0.45)',
     paddingHorizontal: spacing.lg,
   },
   card: {

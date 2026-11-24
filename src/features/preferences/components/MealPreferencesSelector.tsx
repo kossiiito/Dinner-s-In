@@ -438,7 +438,7 @@ function GenerateMealPreferences({
       </View>
 
       <Modal visible={customOpen} transparent animationType="fade" onRequestClose={() => setCustomOpen(false)}>
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, { backgroundColor: palette.scrim }]}>
           <View style={[styles.modal, { backgroundColor: palette.surface }]}>
             <AppText variant="subtitle">{bg.suggestions.customPreferenceTitle}</AppText>
             <AppText variant="muted" style={{ marginTop: spacing.xs }}>
@@ -628,7 +628,7 @@ const styles = StyleSheet.create({
     top: (44 - THUMB_SIZE) / 2,
   },
   sliderLabels: { flexDirection: 'row', justifyContent: 'space-between' },
-  overlay: { flex: 1, justifyContent: 'center', padding: spacing.lg, backgroundColor: '#0008' },
+  overlay: { flex: 1, justifyContent: 'center', padding: spacing.lg },
   modal: { borderRadius: radius.lg, padding: spacing.lg, gap: spacing.sm },
   input: { borderWidth: 1, borderRadius: radius.md, padding: spacing.sm, minHeight: 44 },
   cancel: { alignItems: 'center', minHeight: 44, justifyContent: 'center' },

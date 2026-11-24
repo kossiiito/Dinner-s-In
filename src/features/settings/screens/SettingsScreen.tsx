@@ -92,9 +92,9 @@ function SettingsRow({
   disabled = false,
   external = false,
 }: SettingsRowProps) {
-  const { palette, scheme } = useAppTheme();
+  const { palette } = useAppTheme();
   const titleColor = destructive ? palette.danger : palette.text;
-  const pressedColor = scheme === 'dark' ? 'rgba(255,255,255,0.08)' : palette.cream;
+  const pressedColor = palette.pressedOverlay;
 
   return (
     <Pressable

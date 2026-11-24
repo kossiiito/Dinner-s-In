@@ -17,6 +17,11 @@ import { AppText } from '@/shared/ui/AppText';
 import { Card } from '@/shared/ui/Card';
 import { Skeleton } from '@/shared/ui/Skeleton';
 
+// Translucent white highlights; alpha variants cannot be derived from a palette token.
+const SHEEN_CLEAR = 'rgba(255,255,255,0)';
+const SHEEN_PEAK = 'rgba(255,255,255,0.55)';
+const SHEEN_TRACK = 'rgba(255,255,255,0.28)';
+
 type PreviewProps = {
   message: string;
   stepIndex: number;
@@ -97,12 +102,15 @@ export function RecipeGenerationButton({
         style,
       ]}
     >
-      <Text style={[styles.label, busy ? styles.busyLabel : null]} numberOfLines={busy ? 2 : 1}>
+      <Text
+        style={[styles.label, { color: palette.onGradient }, busy ? styles.busyLabel : null]}
+        numberOfLines={busy ? 2 : 1}
+      >
         {label}
       </Text>
       {busy ? (
         <View style={styles.track} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <Animated.View style={[styles.fill, fillStyle]} />
+          <Animated.View style={[styles.fill, { backgroundColor: palette.onGradient }, fillStyle]} />
         </View>
       ) : null}
     </Pressable>
@@ -166,7 +174,7 @@ function Shimmer() {
   return (
     <Animated.View pointerEvents="none" style={[styles.shimmer, animated]}>
       <LinearGradient
-        colors={['rgba(255,255,255,0)', 'rgba(255,255,255,0.55)', 'rgba(255,255,255,0)']}
+        colors={[SHEEN_CLEAR, SHEEN_PEAK, SHEEN_CLEAR]}
         start={{ x: 0, y: 0.5 }}
         end={{ x: 1, y: 0.5 }}
         style={StyleSheet.absoluteFill}
@@ -206,7 +214,6 @@ const styles = StyleSheet.create({
   },
   label: {
     ...typography.button,
-    color: '#FFFFFF',
     textAlign: 'center',
     zIndex: 1,
   },
@@ -221,13 +228,12 @@ const styles = StyleSheet.create({
     height: 3,
     borderRadius: radius.pill,
     overflow: 'hidden',
-    backgroundColor: 'rgba(255,255,255,0.28)',
+    backgroundColor: SHEEN_TRACK,
     zIndex: 1,
   },
   fill: {
     height: '100%',
     width: '100%',
-    backgroundColor: '#FFFFFF',
     transformOrigin: 'left center',
   },
 });

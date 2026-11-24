@@ -44,6 +44,10 @@ export const palettes = {
     metallicEnd: '#C8C8C8',
     heroShadow: '#C86240',
     cardShadowOpacity: 0.06,
+    onGradient: '#FFFFFF',
+    scrim: 'rgba(15, 23, 42, 0.45)',
+    scrimBlur: 'rgba(15, 23, 42, 0.28)',
+    pressedOverlay: '#F5F1EC',
   },
   dark: {
     background: '#0F172A',
@@ -80,6 +84,10 @@ export const palettes = {
     metallicEnd: '#2A2A2A',
     heroShadow: '#000000',
     cardShadowOpacity: 0.35,
+    onGradient: '#FFFFFF',
+    scrim: 'rgba(0, 0, 0, 0.45)',
+    scrimBlur: 'rgba(0, 0, 0, 0.45)',
+    pressedOverlay: 'rgba(255, 255, 255, 0.08)',
   },
 } as const;
 

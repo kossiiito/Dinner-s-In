@@ -74,7 +74,7 @@ export function ProfileTagField({ label, presets, value, onChange }: Props) {
       </View>
       <Modal visible={open} transparent animationType="fade" onRequestClose={close}>
         <KeyboardAvoidingView
-          style={styles.overlay}
+          style={[styles.overlay, { backgroundColor: palette.scrim }]}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <View style={[styles.modal, { backgroundColor: palette.card, borderColor: palette.border }]}>
@@ -107,7 +107,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     padding: spacing.lg,
-    backgroundColor: '#0008',
   },
   modal: {
     borderWidth: 1,

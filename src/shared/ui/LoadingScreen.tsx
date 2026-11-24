@@ -2,7 +2,7 @@ import React from 'react';
 import { ActivityIndicator, Image, StyleSheet, View } from 'react-native';
 
 import { bg } from '@/shared/i18n/strings';
-import { SPLASH_BACKGROUND } from '@/shared/theme/colors';
+import { palettes, SPLASH_BACKGROUND } from '@/shared/theme/colors';
 import { spacing } from '@/shared/theme/spacing';
 
 const FOX_SPLASH = require('../../../assets/splash.png');
@@ -28,7 +28,7 @@ export function LoadingScreen({ onArtworkReady }: LoadingScreenProps) {
         onLoadEnd={onArtworkReady}
       />
       <View style={styles.spinnerWrap}>
-        <ActivityIndicator color="#FFFFFF" size="large" />
+        <ActivityIndicator color={palettes.light.onGradient} size="large" />
       </View>
     </View>
   );

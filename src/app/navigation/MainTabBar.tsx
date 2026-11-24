@@ -24,11 +24,13 @@ const TAB_ICONS: Record<keyof MainTabParamList, { active: TabIconName; inactive:
 const PILL = 'rgba(200, 90, 50, 0.16)';
 const PILL_INSET = spacing.xs;
 const LIGHT_GLASS = 'rgba(255, 255, 255, 0.12)';
-const LIGHT_SOLID = '#FFFFFF';
 const LIGHT_EDGE = 'rgba(255, 255, 255, 0.72)';
 const NAVY_GLASS = 'rgba(15, 23, 42, 0.2)';
-const NAVY_SOLID = '#0F172A';
 const DARK_EDGE = 'rgba(255, 255, 255, 0.14)';
+// Cooler than palette.textMuted so inactive tabs stay legible over the blurred island.
+const INACTIVE_DARK = '#A9C0CE';
+// Warm near-black shadow tint; the island floats over cream backgrounds.
+const ISLAND_SHADOW = '#1A1008';
 
 function isTabName(name: string): name is keyof MainTabParamList {
   return name in TAB_ICONS;
@@ -46,10 +48,10 @@ export function MainTabBar({ state, descriptors, navigation }: BottomTabBarProps
   const bottomOffset = floatingTabBarBottomOffset(insets.bottom);
   const { palette, scheme } = useAppTheme();
   const isDark = scheme === 'dark';
-  const activeColor = isDark ? '#E8A47D' : palette.primary;
-  const inactiveColor = isDark ? '#A9C0CE' : palette.textMuted;
+  const activeColor = isDark ? palette.brassLight : palette.primary;
+  const inactiveColor = isDark ? INACTIVE_DARK : palette.textMuted;
   const isGlass = Platform.OS === 'ios';
-  const solidColor = isDark ? NAVY_SOLID : LIGHT_SOLID;
+  const solidColor = isDark ? palette.background : palette.card;
   const solidElevation = isDark ? 8 : 3;
   const glass = isDark ? NAVY_GLASS : LIGHT_GLASS;
   const blurIntensity = isDark ? 72 : 56;
@@ -169,7 +171,7 @@ const styles = StyleSheet.create({
   },
   shadow: {
     borderRadius: 32,
-    shadowColor: '#1A1008',
+    shadowColor: ISLAND_SHADOW,
   },
   island: {
     height: FLOATING_TAB_ISLAND_HEIGHT,

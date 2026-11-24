@@ -30,10 +30,6 @@ import {
 // expo-blur 15 supports Dimezis on Android, but an older dev client may lack the view.
 const hasNativeBlurView = Boolean(UIManager.getViewManagerConfig('ExpoBlurView'));
 
-const LIGHT_SCRIM = 'rgba(15, 23, 42, 0.28)';
-const DARK_SCRIM = 'rgba(0, 0, 0, 0.45)';
-const SOLID_SCRIM = 'rgba(15, 23, 42, 0.48)';
-
 function pressHaptic(tone: DialogTone | undefined) {
   void import('expo-haptics')
     .then((Haptics) => {
@@ -205,7 +201,7 @@ export function AppDialogHost() {
     dismissAppDialog();
   };
 
-  const scrim = hasNativeBlurView ? (scheme === 'dark' ? DARK_SCRIM : LIGHT_SCRIM) : SOLID_SCRIM;
+  const scrim = hasNativeBlurView ? palette.scrimBlur : palette.scrim;
   const surface = {
     backgroundColor: palette.card,
     borderColor: palette.border,

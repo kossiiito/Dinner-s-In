@@ -27,7 +27,7 @@ export function HeroCard({ ctaLabel, onPress }: Props) {
       style={[styles.wrap, heroShadow(scheme)]}
     >
       <View style={styles.content}>
-        <AppText style={styles.heroTitle}>{bg.home.hero}</AppText>
+        <AppText style={[styles.heroTitle, { color: palette.onGradient }]}>{bg.home.hero}</AppText>
       </View>
 
       <Pressable
@@ -37,7 +37,7 @@ export function HeroCard({ ctaLabel, onPress }: Props) {
         style={({ pressed }) => [
           styles.cta,
           {
-            backgroundColor: '#FFFFFF',
+            backgroundColor: palette.onGradient,
             opacity: pressed ? 0.92 : 1,
             transform: [{ scale: pressed ? 0.98 : 1 }],
           },
@@ -61,7 +61,6 @@ const styles = StyleSheet.create({
   },
   heroTitle: {
     ...typography.hero,
-    color: '#FFFFFF',
     textAlign: 'center',
   },
   cta: {

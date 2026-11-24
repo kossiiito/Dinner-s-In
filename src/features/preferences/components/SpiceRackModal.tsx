@@ -41,7 +41,7 @@ export function SpiceRackModal({ visible, selectedIds, onChange, onClose }: Prop
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.overlay}>
         <Pressable
-          style={styles.backdrop}
+          style={[styles.backdrop, { backgroundColor: palette.scrim }]}
           onPress={onClose}
           accessibilityRole="button"
           accessibilityLabel={bg.common.cancel}
@@ -120,7 +120,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
   },
   sheet: {
     maxHeight: '88%',
