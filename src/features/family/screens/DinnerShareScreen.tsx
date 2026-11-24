@@ -146,7 +146,7 @@ export function DinnerShareScreen({ navigation }: Props) {
   const queryError = activeShareError ?? summaryError;
 
   return (
-    <Screen scroll padded edges={['top', 'left', 'right']}>
+    <Screen scroll keyboard padded edges={['top', 'left', 'right']}>
       <ScreenHeader showBack />
 
       <View style={styles.content}>

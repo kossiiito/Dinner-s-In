@@ -608,8 +608,8 @@ export function PantryScreen({ navigation }: Props) {
           <AddMenuBackdrop opacity={overlayOpacity} />
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Close add menu"
-            accessibilityHint="Dismisses the add options"
+            accessibilityLabel={bg.pantry.closeAddMenu}
+            accessibilityHint={bg.pantry.closeAddMenuHint}
             onPress={() => closeAddMenu()}
             style={StyleSheet.absoluteFill}
           />

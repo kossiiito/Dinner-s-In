@@ -172,11 +172,12 @@ export function FamilyScreen({ navigation }: Props) {
   const codeReady = isInviteCode(code);
 
   return (
-    <Screen padded edges={['left', 'right']}>
+    <Screen keyboard padded edges={['left', 'right']}>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[styles.content, { paddingTop: topInset, paddingBottom: tabInset }]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
         {!userId ? <Card><AppText style={{ color: palette.danger }}>{bg.family.signIn}</AppText></Card> : null}
@@ -230,7 +231,7 @@ export function FamilyScreen({ navigation }: Props) {
                     ) : null}
                     {profile.allergies.length > 0 ? <AppText variant="muted">{bg.family.allergies}: {profile.allergies.join(', ')}</AppText> : null}
                   </Pressable>
-                  <Pressable onPress={() => openProfileActions(profile)} hitSlop={8} style={styles.moreButton} accessibilityRole="button" accessibilityLabel={`${bg.family.profileActions}: ${profile.displayName}`} accessibilityHint="Opens edit and delete actions">
+                  <Pressable onPress={() => openProfileActions(profile)} hitSlop={8} style={styles.moreButton} accessibilityRole="button" accessibilityLabel={`${bg.family.profileActions}: ${profile.displayName}`} accessibilityHint={bg.family.profileActionsHint}>
                     <Ionicons name="ellipsis-horizontal" size={22} color={palette.text} />
                   </Pressable>
                 </View>

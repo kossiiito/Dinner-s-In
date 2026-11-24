@@ -1,5 +1,5 @@
 import React from 'react';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Edge, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { spacing } from '@/shared/theme/spacing';
@@ -11,6 +11,9 @@ type Props = {
   scroll?: boolean;
   padded?: boolean;
   edges?: Edge[];
+  // Opt-in for screens with text inputs: lifts content above the keyboard and
+  // lets a scroll drag dismiss it.
+  keyboard?: boolean;
 };
 
 // Android's top inset ends flush with the status bar, so content needs extra
@@ -22,7 +25,7 @@ export function useScreenTopInset(): number {
   return insets.top + EXTRA_TOP_INSET;
 }
 
-export function Screen({ children, scroll, padded = false, edges = ['left', 'right'] }: Props) {
+export function Screen({ children, scroll, padded = false, edges = ['left', 'right'], keyboard = false }: Props) {
   const { palette } = useAppTheme();
   const screenTopInset = useScreenTopInset();
   const tabInset = useFloatingTabBarInset();
@@ -33,27 +36,42 @@ export function Screen({ children, scroll, padded = false, edges = ['left', 'rig
   const safeAreaEdges = hasTop ? edges.filter((edge) => edge !== 'top') : edges;
   const topInset = hasTop ? { paddingTop: screenTopInset } : undefined;
 
+  const wrap = (content: React.ReactElement) =>
+    keyboard ? (
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        {content}
+      </KeyboardAvoidingView>
+    ) : (
+      content
+    );
+
   if (scroll) {
     return (
       <SafeAreaView style={[styles.flex, bg]} edges={safeAreaEdges}>
-        <ScrollView
-          contentContainerStyle={[
-            styles.scrollContent,
-            pad,
-            topInset,
-            tabInset > 0 ? { paddingBottom: tabInset } : null,
-          ]}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          {children}
-        </ScrollView>
+        {wrap(
+          <ScrollView
+            contentContainerStyle={[
+              styles.scrollContent,
+              pad,
+              topInset,
+              tabInset > 0 ? { paddingBottom: tabInset } : null,
+            ]}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={keyboard ? 'on-drag' : undefined}
+            showsVerticalScrollIndicator={false}
+          >
+            {children}
+          </ScrollView>,
+        )}
       </SafeAreaView>
     );
   }
   return (
     <SafeAreaView style={[styles.flex, bg]} edges={safeAreaEdges}>
-      <View style={[styles.flex, pad, topInset]}>{children}</View>
+      {wrap(<View style={[styles.flex, pad, topInset]}>{children}</View>)}
     </SafeAreaView>
   );
 }

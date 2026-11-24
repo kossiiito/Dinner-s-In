@@ -1,6 +1,7 @@
 export const bg = {
   appName: 'Dinner\'s In',
   home: {
+    addPantryItem: 'Add item to pantry',
     hero: 'What should I cook today?',
     heroSub: 'Quick meals from what you have.',
     ctaSuggestions: 'See suggestions',
@@ -28,6 +29,8 @@ export const bg = {
     checkpointRecipe: 'Generate your first recipe',
   },
   pantry: {
+    closeAddMenu: 'Close add menu',
+    closeAddMenuHint: 'Dismisses the add options',
     title: 'Pantry',
     subtitleSync: 'Synced to your account.',
     subtitleGuest: 'Sign in to sync.',
@@ -74,6 +77,7 @@ export const bg = {
     increaseQuantity: 'Increase quantity',
   },
   receipt: {
+    removeItem: 'Remove item',
     title: 'Scan Receipt',
     subtitle: 'Review items before adding them.',
     pickHint: 'Files are processed securely and deleted after extraction.',
@@ -383,6 +387,8 @@ export const bg = {
     premiumActive: 'Premium active',
   },
   settings: {
+    savePreferences: 'Save preferences',
+    cookingTimeLabel: 'Cooking time',
     title: 'Settings',
     sectionAccount: 'Account',
     sectionPreferences: 'Preferences',
@@ -456,6 +462,7 @@ export const bg = {
     deleteFailed: 'We could not delete your account. Nothing was changed — please try again.',
   },
   nutrition: {
+    removeLog: 'Remove log entry',
     title: 'Nutrition',
     subtitle: 'Targets and food log.',
     signIn: 'Sign in to save your nutrition profile and log.',
@@ -551,6 +558,7 @@ export const bg = {
     settingsSub: 'Account, theme, subscription',
   },
   family: {
+    profileActionsHint: 'Opens edit and delete actions',
     hubTitle: 'Friends & Family',
     profilesCard: 'Child & baby profiles',
     profilesCardSub: 'Used to filter suggestions.',
@@ -673,6 +681,9 @@ export const bg = {
     more: 'More',
   },
   common: {
+    goBack: 'Go back',
+    switchToLight: 'Switch to light theme',
+    switchToDark: 'Switch to dark theme',
     loading: 'Loading…',
     error: 'Something went wrong',
     retry: 'Try again',

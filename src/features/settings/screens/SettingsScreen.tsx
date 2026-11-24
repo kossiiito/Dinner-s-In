@@ -412,7 +412,7 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
             </View>
           </Card>
           <PrimaryButton
-            title="Save preferences"
+            title={bg.settings.savePreferences}
             variant="brass"
             loading={isSyncing}
             disabled={isSyncing}

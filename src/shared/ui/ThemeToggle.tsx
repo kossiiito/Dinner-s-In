@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 
+import { bg } from '@/shared/i18n/strings';
 import { useSettingsStore } from '@/shared/storage/settingsStore';
 import { radius } from '@/shared/theme/spacing';
 import { subtleShadow } from '@/shared/theme/shadows';
@@ -20,7 +21,7 @@ export function ThemeToggle() {
     <Pressable
       onPress={toggle}
       accessibilityRole="button"
-      accessibilityLabel={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+      accessibilityLabel={isDark ? bg.common.switchToLight : bg.common.switchToDark}
       style={({ pressed }) => [
         styles.btn,
         subtleShadow(scheme),

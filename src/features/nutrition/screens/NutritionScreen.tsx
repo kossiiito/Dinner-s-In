@@ -521,7 +521,12 @@ export function NutritionScreen(_props: Props) {
                       /C{Math.round(log.carbsG)}/F{Math.round(log.fatG)}
                     </AppText>
                   </View>
-                  <Pressable onPress={() => void removeLog(log.id)} hitSlop={12}>
+                  <Pressable
+                    onPress={() => void removeLog(log.id)}
+                    hitSlop={12}
+                    accessibilityRole="button"
+                    accessibilityLabel={bg.nutrition.removeLog}
+                  >
                     <Ionicons name="trash-outline" size={20} color={palette.danger} />
                   </Pressable>
                 </View>

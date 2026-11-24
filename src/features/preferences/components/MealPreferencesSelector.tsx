@@ -216,7 +216,7 @@ export function CookingTimeSlider({
           const delta = event.nativeEvent.actionName === 'increment' ? 1 : -1;
           selectIndex(index + delta);
         }}
-        accessibilityLabel="Cooking time"
+        accessibilityLabel={bg.settings.cookingTimeLabel}
         accessibilityValue={{ min: 15, max: 60, now: minutes, text: option }}
       >
         <View style={[styles.sliderTrack, { backgroundColor: palette.border, height: trackHeight }]}>

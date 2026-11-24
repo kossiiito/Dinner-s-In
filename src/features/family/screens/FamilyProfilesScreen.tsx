@@ -196,7 +196,7 @@ export function FamilyProfilesScreen({ navigation }: Props) {
   );
 
   return (
-    <Screen scroll padded edges={['top', 'left', 'right']}>
+    <Screen scroll keyboard padded edges={['top', 'left', 'right']}>
       <ScreenHeader showBack />
 
       <View style={styles.content}>
@@ -282,7 +282,7 @@ export function FamilyProfilesScreen({ navigation }: Props) {
                 iconName="ellipsis-horizontal"
                 onPress={() => openProfileActions(profile)}
                 accessibilityLabel={`${bg.family.profileActions}: ${profile.displayName}`}
-                accessibilityHint="Opens edit and delete actions"
+                accessibilityHint={bg.family.profileActionsHint}
                 style={styles.actionsButton}
               />
             </Card>

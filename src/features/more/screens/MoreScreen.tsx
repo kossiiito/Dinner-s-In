@@ -61,7 +61,7 @@ export function SettingsDetailScreen({ navigation }: NativeStackScreenProps<More
   };
 
   return (
-    <Screen scroll padded edges={['top', 'left', 'right']}>
+    <Screen scroll keyboard padded edges={['top', 'left', 'right']}>
       <ScreenHeader title={bg.more.settings} showBack />
       <View style={styles.content}>
         <SettingsScreen onOpenPaywall={openPaywall} />

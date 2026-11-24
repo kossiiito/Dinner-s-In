@@ -3,6 +3,7 @@ import { useNavigation } from '@react-navigation/native';
 import React from 'react';
 import { Pressable, StyleSheet, View, ViewStyle } from 'react-native';
 
+import { bg } from '@/shared/i18n/strings';
 import { spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 
@@ -42,7 +43,7 @@ export function ScreenHeader({ title, subtitle, showBack = false, onBack, right,
           hitSlop={12}
           style={({ pressed }) => [styles.backBtn, { opacity: pressed ? 0.7 : 1 }]}
           accessibilityRole="button"
-          accessibilityLabel="Go back"
+          accessibilityLabel={bg.common.goBack}
         >
           <Ionicons name="chevron-back" size={24} color={palette.text} />
         </Pressable>

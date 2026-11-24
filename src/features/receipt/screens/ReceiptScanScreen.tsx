@@ -83,7 +83,7 @@ function ScanTopBar({ title, pill, onBack }: { title: string; pill: string; onBa
       <Pressable
         onPress={onBack}
         accessibilityRole="button"
-        accessibilityLabel="Go back"
+        accessibilityLabel={bg.common.goBack}
         style={({ pressed }) => [styles.backBtn, { opacity: pressed ? 0.7 : 1 }]}
       >
         <Ionicons name="chevron-back" size={24} color={palette.text} />
@@ -133,7 +133,9 @@ function PreviewItemCard({ item, showSkipReason, onUpdate, onRemove }: PreviewIt
         />
         <Pressable
           onPress={() => onRemove(item.localId)}
-          hitSlop={10}
+          hitSlop={12}
+          accessibilityRole="button"
+          accessibilityLabel={bg.receipt.removeItem}
           style={[styles.removeBtn, { backgroundColor: palette.cream }]}
         >
           <Ionicons name="trash-outline" size={18} color={palette.danger} />

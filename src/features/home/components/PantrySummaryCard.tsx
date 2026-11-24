@@ -43,7 +43,7 @@ export function PantrySummaryCard({ count, onAdd }: Props) {
       <Pressable
         onPress={onAdd}
         accessibilityRole="button"
-        accessibilityLabel="Add item to pantry"
+        accessibilityLabel={bg.home.addPantryItem}
         style={({ pressed }) => [
           styles.plusBtn,
           {
