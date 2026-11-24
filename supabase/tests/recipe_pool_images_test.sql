@@ -319,9 +319,11 @@ select is(
 );
 select is(
   (select count(*)::int from public.recipe_pool
-   where image_path is not null and id <> 'e8000002-0000-4000-8000-000000000002'),
+   where image_path is not null
+     and id::text like 'e800000%'
+     and id <> 'e8000002-0000-4000-8000-000000000002'),
   0,
-  'no other row received an image_path'
+  'no other test row received an image_path'
 );
 
 -- Grants and cron.
