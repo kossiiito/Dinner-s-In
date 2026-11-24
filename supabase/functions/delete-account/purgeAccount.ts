@@ -1,5 +1,7 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
+import { describeError, jsonErrorResponse, newRequestId } from '../_shared/errorResponse.ts';
+
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -30,11 +32,29 @@ const OWNED_TABLES: Array<{ table: string; column: string }> = [
   { table: 'preferences', column: 'user_id' },
 ];
 
-function failure(table: string, detail: string, counts: DeletedCounts): Response {
-  return new Response(JSON.stringify({ error: 'delete_failed', table, detail, deleted: counts }), {
-    status: 500,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  });
+/** A failed purge step: the table and cause stay server-side; the client only gets a fixed code. */
+class PurgeFailure extends Error {
+  constructor(
+    readonly table: string,
+    readonly counts: DeletedCounts,
+    cause: unknown,
+  ) {
+    super('delete_failed', { cause });
+    this.name = 'PurgeFailure';
+  }
+}
+
+function failureResponse(failure: PurgeFailure, requestId: string): Response {
+  console.error(
+    '[delete-account]',
+    JSON.stringify({
+      request_id: requestId,
+      action: `purge:${failure.table}`,
+      ...describeError(failure.cause),
+      deleted: failure.counts,
+    }),
+  );
+  return jsonErrorResponse('delete_failed', 500, requestId, corsHeaders);
 }
 
 async function deleteWhere(
@@ -49,7 +69,7 @@ async function deleteWhere(
     .delete({ count: 'exact' })
     .eq(column, userId);
 
-  if (error) throw failure(table, error.message, counts);
+  if (error) throw new PurgeFailure(table, counts, error);
   counts[table] = (counts[table] ?? 0) + (count ?? 0);
 }
 
@@ -76,7 +96,7 @@ async function readPrivateIllustrationPaths(
   const { data, error } = await admin.rpc('account_private_illustration_paths', {
     p_user_id: userId,
   } as never);
-  if (error) throw failure('favorites', error.message, counts);
+  if (error) throw new PurgeFailure('favorites', counts, error);
 
   const rows: unknown[] = Array.isArray(data) ? data : [];
   return rows.filter((path): path is string => typeof path === 'string');
@@ -108,7 +128,7 @@ async function removeIllustrations(paths: string[], admin: Admin, counts: Delete
 /** Private and draft pool rows of this creator, with their dependents, in one transaction. */
 async function purgePoolRows(admin: Admin, userId: string, counts: DeletedCounts): Promise<void> {
   const { data, error } = await admin.rpc('delete_account_pool_rows', { p_user_id: userId } as never);
-  if (error) throw failure('recipe_pool', error.message, counts);
+  if (error) throw new PurgeFailure('recipe_pool', counts, error);
 
   const result = (data ?? {}) as Record<string, unknown>;
   for (const key of ['recipe_pool', 'recommendation_serves']) {
@@ -119,12 +139,24 @@ async function purgePoolRows(admin: Admin, userId: string, counts: DeletedCounts
 
 /**
  * Deletes every row of the account, ending with the profile, then its private storage
- * objects. A database failure throws a 500 Response with the counts so far; the caller
+ * objects. A database failure throws a 500 Response with a fixed code and the request id (table and counts are logged); the caller
  * deletes the auth user only after this resolves.
  */
-export async function purgeAccountData(admin: Admin, userId: string): Promise<PurgeResult> {
+export async function purgeAccountData(
+  admin: Admin,
+  userId: string,
+  requestId: string = newRequestId(),
+): Promise<PurgeResult> {
   const counts: DeletedCounts = {};
+  try {
+    return await purgeSteps(admin, userId, counts);
+  } catch (error) {
+    if (error instanceof PurgeFailure) throw failureResponse(error, requestId);
+    throw error;
+  }
+}
 
+async function purgeSteps(admin: Admin, userId: string, counts: DeletedCounts): Promise<PurgeResult> {
   const illustrationPaths = await readPrivateIllustrationPaths(admin, userId, counts);
   await purgePoolRows(admin, userId, counts);
   await unwindDinnerShares(admin, userId, counts);

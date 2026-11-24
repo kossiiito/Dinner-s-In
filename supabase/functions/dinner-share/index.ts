@@ -25,6 +25,8 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 import { dinnerShareQuotaArgs, dinnerShareQuotaResponse } from './dinnerShareQuota.ts';
 import { buildSummary } from './buildSummary.ts';
+import { logServerError, newRequestId } from '../_shared/errorResponse.ts';
+import { dinnerShareErrorResponse } from './errorCodes.ts';
 import { handleJoin } from './handleJoin.ts';
 import { canReadSummary, inviteCodeForViewer } from './summaryAccess.ts';
 
@@ -43,46 +45,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   });
-}
-
-type SupabaseErrorLike = {
-  message?: unknown;
-  code?: unknown;
-  details?: unknown;
-  hint?: unknown;
-};
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  if (typeof error === 'string' && error.trim()) return error;
-  if (error && typeof error === 'object') {
-    const candidate = error as SupabaseErrorLike;
-    if (typeof candidate.message === 'string' && candidate.message.trim()) {
-      return candidate.message;
-    }
-  }
-  return 'internal_error';
-}
-
-function errorMetadata(error: unknown): Record<string, string> {
-  if (!error || typeof error !== 'object') return {};
-  const candidate = error as SupabaseErrorLike;
-  const metadata: Record<string, string> = {};
-  for (const key of ['code', 'details', 'hint'] as const) {
-    if (typeof candidate[key] === 'string' && candidate[key].trim()) {
-      metadata[key] = candidate[key];
-    }
-  }
-  return metadata;
-}
-
-function logError(requestId: string, action: string, error: unknown): void {
-  console.error('[dinner-share]', JSON.stringify({
-    request_id: requestId,
-    action,
-    message: errorMessage(error),
-    ...errorMetadata(error),
-  }));
 }
 
 async function resolvePlanTier(admin: Admin, userId: string): Promise<PlanTier> {
@@ -145,7 +107,7 @@ async function handleCreate(admin: Admin, userId: string, tier: PlanTier): Promi
   return jsonResponse(await buildSummary(admin, shareId as string));
 }
 
-async function handleSummary(admin: Admin, userId: string, shareId: string): Promise<Response> {
+async function handleSummary(admin: Admin, userId: string, shareId: string, requestId: string): Promise<Response> {
   if (!shareId) return jsonResponse({ error: 'share_id_required' }, 400);
   const access = await isShareMember(admin, shareId, userId);
   if (!access || (!access.isHost && !access.isMember)) {
@@ -161,7 +123,7 @@ async function handleSummary(admin: Admin, userId: string, shareId: string): Pro
         .eq('id', shareId)
         .eq('status', 'active');
       // Bookkeeping only: the read is already refused, so still answer 410.
-      if (error) console.error('[dinner-share]', JSON.stringify({ action: 'mark_ended', ...errorMetadata(error) }));
+      if (error) logServerError('dinner-share', requestId, 'mark_ended', error);
     }
     return jsonResponse({ error: 'share_ended' }, 410);
   }
@@ -171,7 +133,7 @@ async function handleSummary(admin: Admin, userId: string, shareId: string): Pro
 }
 
 Deno.serve(async (req) => {
-  const requestId = crypto.randomUUID();
+  const requestId = newRequestId();
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -190,9 +152,9 @@ Deno.serve(async (req) => {
         !supabaseAnonKey ? 'SUPABASE_ANON_KEY' : null,
         !serviceRoleKey ? 'SUPABASE_SERVICE_ROLE_KEY' : null,
       ].filter((name): name is string => Boolean(name));
-      const configError = new Error(`dinner_share_server_config_missing:${missing.join(',')}`);
-      Object.assign(configError, { code: 'server_config_missing' });
-      throw configError;
+      // Variable names are logged here; the response only carries the fixed code.
+      console.error('[dinner-share]', JSON.stringify({ request_id: requestId, missing_env: missing }));
+      throw new Error('server_config_missing');
     }
 
     const authHeader = req.headers.get('Authorization');
@@ -223,21 +185,12 @@ Deno.serve(async (req) => {
 
     if (action === 'summary') {
       const shareId = typeof body.share_id === 'string' ? body.share_id : '';
-      return await handleSummary(admin, userId, shareId);
+      return await handleSummary(admin, userId, shareId, requestId);
     }
 
     return jsonResponse({ error: 'unknown_action' }, 400);
   } catch (err) {
     if (err instanceof Response) return err;
-    logError(requestId, action, err);
-    const metadata = errorMetadata(err);
-    return jsonResponse(
-      {
-        error: errorMessage(err),
-        request_id: requestId,
-        ...(metadata.code ? { code: metadata.code } : {}),
-      },
-      500,
-    );
+    return dinnerShareErrorResponse(err, requestId, action, corsHeaders);
   }
 });

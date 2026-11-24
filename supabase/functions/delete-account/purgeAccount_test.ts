@@ -118,13 +118,14 @@ Deno.test('more than one batch of pictures is removed in chunks', async () => {
 
 Deno.test('a pool purge failure stops before any profile data is deleted', async () => {
   const log: string[] = [];
-  const error = await assertRejects(() => purgeAccountData(fakeAdmin({ poolError: true }, log), userId));
+  const error = await assertRejects(() => purgeAccountData(fakeAdmin({ poolError: true }, log), userId, 'req12345'));
 
   assertInstanceOf(error, Response);
   assertEquals((error as Response).status, 500);
   const body = await (error as Response).json();
+  assertEquals(Object.keys(body).sort(), ['error', 'request_id']);
   assertEquals(body.error, 'delete_failed');
-  assertEquals(body.table, 'recipe_pool');
+  assertEquals(body.request_id, 'req12345');
   assertEquals(log.some((entry) => entry.startsWith('delete:') || entry.startsWith('remove:')), false);
 });
 
@@ -153,4 +154,40 @@ Deno.test('a path lookup failure stops before anything is deleted', async () => 
   assertInstanceOf(error, Response);
   assertEquals(log.some((entry) => entry.startsWith('delete:') || entry.startsWith('remove:')), false);
   assertEquals(log.some((entry) => entry.startsWith('rpc:delete_account_pool_rows')), false);
+});
+
+Deno.test('a failure response never carries the database message, table or counts', async () => {
+  const log: string[] = [];
+  const admin = fakeAdmin({ paths: [] }, log);
+  const failing = {
+    ...admin,
+    from: () => ({
+      delete: () => ({
+        eq: () =>
+          Promise.resolve({
+            count: null,
+            error: { message: 'permission denied for table nutrition_logs', code: '42501', details: 'secret detail' },
+          }),
+      }),
+    }),
+  } as unknown as Admin;
+  const original = console.error;
+  const lines: string[] = [];
+  console.error = (...args: unknown[]) => {
+    lines.push(args.map((arg) => String(arg)).join(' '));
+  };
+  let error: unknown;
+  try {
+    error = await assertRejects(() => purgeAccountData(failing, userId, 'req12345'));
+  } finally {
+    console.error = original;
+  }
+
+  assertInstanceOf(error, Response);
+  const text = await (error as Response).text();
+  assertEquals(JSON.parse(text), { error: 'delete_failed', request_id: 'req12345' });
+  assertEquals(lines.length, 1);
+  assertEquals(lines[0].includes('req12345'), true);
+  assertEquals(lines[0].includes('nutrition_logs'), true);
+  assertEquals(lines[0].includes('secret detail'), false);
 });

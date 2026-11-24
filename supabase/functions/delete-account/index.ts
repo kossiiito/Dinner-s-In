@@ -9,8 +9,9 @@
  * ON DELETE CASCADE, and profiles.id references auth.users(id) the same way, so
  * auth.admin.deleteUser() alone would already cascade. The explicit deletes are
  * kept because (a) analytics_events.user_id is ON DELETE SET NULL and would
- * otherwise leave orphaned rows behind, and (b) they make the response report
- * exactly what was removed if the final auth delete ever fails.
+ * otherwise leave orphaned rows behind, and (b) the server log
+ * records exactly what was removed if the final auth delete ever fails. Failure responses carry
+ * a fixed code and a request id only; table names and database messages stay in the log.
  *
  * Dinner-share sessions are handled member-first: the account's own membership
  * and attached profiles are removed from sessions hosted by other users (those
@@ -30,6 +31,8 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
+import { newRequestId } from '../_shared/errorResponse.ts';
+import { authDeleteFailedResponse, deleteAccountUnexpectedResponse } from './errorResponses.ts';
 import { purgeAccountData } from './purgeAccount.ts';
 
 const corsHeaders = {
@@ -45,6 +48,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 Deno.serve(async (req) => {
+  const requestId = newRequestId();
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -70,20 +74,16 @@ Deno.serve(async (req) => {
     const userId = userData.user.id;
     const admin = createClient(supabaseUrl, serviceRoleKey);
 
-    const { deleted, storage_failed } = await purgeAccountData(admin, userId);
+    const { deleted, storage_failed } = await purgeAccountData(admin, userId, requestId);
 
     const { error: authDeleteError } = await admin.auth.admin.deleteUser(userId);
     if (authDeleteError) {
-      return jsonResponse(
-        { error: 'auth_delete_failed', detail: authDeleteError.message, deleted, storage_failed },
-        500,
-      );
+      return authDeleteFailedResponse(authDeleteError, requestId, storage_failed, deleted, corsHeaders);
     }
 
     return jsonResponse({ success: true, user_id: userId, deleted, storage_failed });
   } catch (err) {
     if (err instanceof Response) return err;
-    const message = err instanceof Error ? err.message : 'internal_error';
-    return jsonResponse({ error: message }, 500);
+    return deleteAccountUnexpectedResponse(err, requestId, corsHeaders);
   }
 });

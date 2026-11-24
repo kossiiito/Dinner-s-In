@@ -12,8 +12,10 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
+import { isTimeoutError, newRequestId } from '../_shared/errorResponse.ts';
 import { classifyNonCookingBeverage } from './nonCookingBeverages.ts';
 import { base64TooLarge, readCappedBytes, readerFromRequest } from './receiptBody.ts';
+import { openAiFailure, receiptErrorResponse } from './receiptErrors.ts';
 import { parseReceiptModelContent } from './receiptModel.ts';
 import {
   finalizeReservation,
@@ -435,25 +437,31 @@ async function callOpenAIExtract(fileBase64: string, mimeType: string): Promise<
       reasoning_effort: 'medium',
       max_completion_tokens: MAX_COMPLETION_TOKENS,
     }),
+  }).catch((error: unknown) => {
+    // A network failure is an unavailable upstream; the cause type is logged, not returned.
+    throw isTimeoutError(error) ? error : Object.assign(openAiFailure(0), { cause: error });
   });
 
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`OpenAI error: ${res.status} ${errText}`);
-  }
+  if (!res.ok) throw openAiFailure(res.status);
 
   const payload = await res.json();
   const content = payload?.choices?.[0]?.message?.content;
-  if (!content) throw new Error('Empty OpenAI response');
+  if (!content) throw new Error('scan_failed');
 
-  const parsed = parseReceiptModelContent(content);
+  let parsed: unknown;
+  try {
+    parsed = parseReceiptModelContent(content);
+  } catch (error) {
+    throw new Error('scan_failed', { cause: error });
+  }
 
   const preview = normalizePreview(parsed);
-  if (!preview) throw new Error('Invalid receipt JSON from model');
+  if (!preview) throw new Error('scan_failed');
   return preview;
 }
 
 Deno.serve(async (req) => {
+  const requestId = newRequestId();
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -547,10 +555,6 @@ Deno.serve(async (req) => {
     });
   } catch (err) {
     if (err instanceof Response) return err;
-    const message = err instanceof Error ? err.message : 'internal_error';
-    return new Response(JSON.stringify({ error: message }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return receiptErrorResponse(err, requestId, corsHeaders);
   }
 });

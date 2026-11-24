@@ -153,3 +153,63 @@ Deno.test('a full share is 409 share_full', async () => {
   assertEquals(response.status, 409);
   assertEquals(await response.json(), { error: 'share_full' });
 });
+
+const known: Array<[string, number]> = [
+  ['invite_not_found', 404],
+  ['share_ended', 410],
+  ['invite_expired', 410],
+  ['share_full', 409],
+  ['cannot_join_own_share', 400],
+  ['invalid_invite_code', 400],
+];
+for (const [code, status] of known) {
+  Deno.test(`the ${code} refusal keeps its code and is ${status}`, async () => {
+    const response = await handleJoin(adminWith(true, [], { message: code }), userId, 'free', 'K7M2P9QX', () => {
+      throw new Error('summary must not be built');
+    });
+    assertEquals(response.status, status);
+    assertEquals(await response.json(), { error: code });
+  });
+}
+
+Deno.test('an unknown RPC failure is thrown for the caller to log, never returned', async () => {
+  const leak = Object.assign(new Error('relation "dinner_share_members" does not exist'), {
+    code: '42P01',
+    details: 'Key (user_id)=(guest-1)',
+  });
+  let thrown: unknown = null;
+  let response: Response | null = null;
+  try {
+    response = await handleJoin(adminWith(true, [], leak), userId, 'free', 'K7M2P9QX', () => {
+      throw new Error('summary must not be built');
+    });
+  } catch (error) {
+    thrown = error;
+  }
+  assertEquals(response, null);
+  assertEquals(thrown, leak);
+});
+
+Deno.test('a message that merely contains a known code is not treated as that code', async () => {
+  let thrown: unknown = null;
+  try {
+    await handleJoin(adminWith(true, [], { message: 'wrapper: share_full (extra detail)' }), userId, 'free', 'K7M2P9QX', () => {
+      throw new Error('summary must not be built');
+    });
+  } catch (error) {
+    thrown = error;
+  }
+  assertEquals(thrown !== null, true);
+});
+
+Deno.test('a join that returns no share and no error is 404 invite_not_found', async () => {
+  const admin = {
+    rpc: (name: string) =>
+      Promise.resolve({ data: name === 'record_dinner_share_join_attempt' ? true : null, error: null }),
+  } as unknown as Admin;
+  const response = await handleJoin(admin, userId, 'free', 'K7M2P9QX', () => {
+    throw new Error('summary must not be built');
+  });
+  assertEquals(response.status, 404);
+  assertEquals(await response.json(), { error: 'invite_not_found' });
+});

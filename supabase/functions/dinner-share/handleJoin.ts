@@ -1,6 +1,8 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 import { dinnerShareQuotaArgs, dinnerShareQuotaResponse, type PlanTier } from './dinnerShareQuota.ts';
+import { resolvePublicError } from '../_shared/errorResponse.ts';
+import { JOIN_REFUSAL_STATUS } from './errorCodes.ts';
 import { inviteCodeForViewer } from './summaryAccess.ts';
 
 const corsHeaders = {
@@ -58,15 +60,11 @@ export async function handleJoin<T extends JoinSummary>(
   if (error || !shareId) {
     const quota = dinnerShareQuotaResponse(error, tier);
     if (quota) throw quota;
-    const message = error?.message ?? 'invite_not_found';
-    const status = message.includes('not_found')
-      ? 404
-      : message.includes('expired') || message.includes('ended')
-        ? 410
-        : message.includes('share_full')
-          ? 409
-          : 400;
-    return jsonResponse({ error: message }, status);
+    // An unknown RPC failure is thrown so the caller logs it and answers internal_error.
+    if (!error) return jsonResponse({ error: 'invite_not_found' }, JOIN_REFUSAL_STATUS.invite_not_found);
+    const refusal = resolvePublicError(error, JOIN_REFUSAL_STATUS);
+    if (!refusal.known) throw error;
+    return jsonResponse({ error: refusal.code }, refusal.status);
   }
   const summary = await loadSummary(admin, shareId as string);
   summary.share.invite_code = inviteCodeForViewer(false, summary.share.invite_code);

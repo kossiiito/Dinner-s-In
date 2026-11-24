@@ -5,6 +5,8 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { z } from 'npm:zod@3.24.2';
 
+import { isTimeoutError, newRequestId } from '../_shared/errorResponse.ts';
+import { unexpectedErrorResponse } from './errorCodes.ts';
 import { canonicalGoalIds, goalSoftInstruction } from './goalInstructions.ts';
 import {
   assessPantryViability,
@@ -1123,14 +1125,6 @@ function mealProxyErrorResponse(error: MealProxyError): Response {
   });
 }
 
-function isTimeoutError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const name = (error as { name?: string }).name;
-  if (name === 'TimeoutError' || name === 'AbortError') return true;
-  const message = (error as { message?: string }).message ?? '';
-  return /timed out|timeout/i.test(message);
-}
-
 function isUpstreamQuota(status: number, body: string): boolean {
   if (status === 429 || status === 402) return true;
   return /insufficient_quota|rate_limit|quota exceeded/i.test(body);
@@ -1359,6 +1353,7 @@ function mealRequestListsTooLarge(body: unknown): boolean {
 }
 
 Deno.serve(async (req) => {
+  const requestId = newRequestId();
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -1712,10 +1707,6 @@ Deno.serve(async (req) => {
     if (err instanceof PayloadTooLargeError) return payloadTooLargeResponse();
     if (err instanceof MealProxyError) return mealProxyErrorResponse(err);
     if (isTimeoutError(err)) return mealProxyErrorResponse(new MealProxyError('TIMEOUT', 504));
-    const message = err instanceof Error ? err.message : 'internal_error';
-    return new Response(JSON.stringify({ error: message }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return unexpectedErrorResponse(err, requestId, corsHeaders);
   }
 });
