@@ -169,7 +169,7 @@ export function AddPantryItemModal({
                 { borderColor: palette.chipBorder, backgroundColor: palette.cream },
               ]}
             >
-              <AppText style={{ color: palette.text, fontSize: 16 }}>{selectedLabel}</AppText>
+              <AppText>{selectedLabel}</AppText>
               <Ionicons
                 name={unitOpen ? 'chevron-up' : 'chevron-down'}
                 size={20}
@@ -216,7 +216,7 @@ export function AddPantryItemModal({
             ) : null}
           </View>
 
-          {error ? <AppText style={{ color: palette.danger, fontSize: 13 }}>{error}</AppText> : null}
+          {error ? <AppText variant="caption" style={{ color: palette.danger }}>{error}</AppText> : null}
 
           <View style={styles.actions}>
             <PrimaryButton

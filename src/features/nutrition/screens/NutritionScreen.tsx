@@ -334,25 +334,25 @@ export function NutritionScreen(_props: Props) {
             <AppText variant="subtitle">{bg.nutrition.targetsTitle}</AppText>
             <View style={[styles.badges, { marginTop: spacing.sm }]}>
               <View style={[styles.stat, { backgroundColor: palette.cream, borderColor: palette.chipBorder }]}>
-                <AppText style={{ color: palette.primary, fontWeight: '700', fontSize: 16 }}>
+                <AppText variant="emphasis" style={{ color: palette.primary }}>
                   {targets.calories}
                 </AppText>
                 <AppText variant="caption">{bg.suggestions.calories}</AppText>
               </View>
               <View style={[styles.stat, { backgroundColor: palette.cream, borderColor: palette.chipBorder }]}>
-                <AppText style={{ color: palette.primary, fontWeight: '700', fontSize: 16 }}>
+                <AppText variant="emphasis" style={{ color: palette.primary }}>
                   {targets.proteinG}g
                 </AppText>
                 <AppText variant="caption">{bg.suggestions.protein}</AppText>
               </View>
               <View style={[styles.stat, { backgroundColor: palette.cream, borderColor: palette.chipBorder }]}>
-                <AppText style={{ color: palette.primary, fontWeight: '700', fontSize: 16 }}>
+                <AppText variant="emphasis" style={{ color: palette.primary }}>
                   {targets.carbsG}g
                 </AppText>
                 <AppText variant="caption">{bg.suggestions.carbs}</AppText>
               </View>
               <View style={[styles.stat, { backgroundColor: palette.cream, borderColor: palette.chipBorder }]}>
-                <AppText style={{ color: palette.primary, fontWeight: '700', fontSize: 16 }}>
+                <AppText variant="emphasis" style={{ color: palette.primary }}>
                   {targets.fatG}g
                 </AppText>
                 <AppText variant="caption">{bg.suggestions.fat}</AppText>

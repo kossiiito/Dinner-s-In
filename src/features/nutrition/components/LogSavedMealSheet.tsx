@@ -22,7 +22,6 @@ import { formatIngredientLine } from '@/features/suggestions/utils/formatIngredi
 import { NUTRITION_DISCLAIMER } from '@/shared/constants/legal';
 import { bg } from '@/shared/i18n/strings';
 import { radius, spacing } from '@/shared/theme/spacing';
-import { typography } from '@/shared/theme/typography';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { sanitizeDigits } from '@/shared/utils/numericInput';
 import { AppText } from '@/shared/ui/AppText';
@@ -59,7 +58,7 @@ function PortionMacros({ grams, nutrition }: { grams: number; nutrition: Nutriti
             key={stat.label}
             style={[styles.stat, { backgroundColor: palette.cream, borderColor: palette.chipBorder }]}
           >
-            <AppText style={{ ...typography.body, color: palette.primary, fontWeight: '700' }}>
+            <AppText variant="emphasis" style={{ color: palette.primary }}>
               {stat.value}
             </AppText>
             <AppText variant="caption">{stat.label}</AppText>
@@ -154,7 +153,7 @@ export function LogSavedMealSheet({ recipe, logging, removing, onClose, onLog, o
               {recipe.steps.map((step, index) => (
                 <View key={`${index}-${step.slice(0, 12)}`} style={styles.step}>
                   <View style={[styles.stepNum, { backgroundColor: palette.primary }]}>
-                    <AppText style={{ color: palette.primaryContrast, fontWeight: '700', fontSize: 13 }}>
+                    <AppText variant="captionStrong" style={{ color: palette.primaryContrast }}>
                       {index + 1}
                     </AppText>
                   </View>

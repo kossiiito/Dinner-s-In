@@ -4,7 +4,6 @@ import { StyleSheet, View } from 'react-native';
 import type { NutritionPer100g } from '@/features/suggestions/hooks/useSuggestionsQuery';
 import { bg } from '@/shared/i18n/strings';
 import { radius, spacing } from '@/shared/theme/spacing';
-import { typography } from '@/shared/theme/typography';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
 
@@ -33,7 +32,7 @@ export function NutritionStats({ nutrition, style }: Props) {
             key={stat.label}
             style={[styles.stat, { backgroundColor: palette.cream, borderColor: palette.chipBorder }]}
           >
-            <AppText style={{ ...typography.body, color: palette.primary, fontWeight: '700' }}>{stat.value}</AppText>
+            <AppText variant="emphasis" style={{ color: palette.primary }}>{stat.value}</AppText>
             <AppText variant="caption">{stat.label}</AppText>
           </View>
         ))}

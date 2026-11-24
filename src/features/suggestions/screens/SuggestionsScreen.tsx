@@ -865,7 +865,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
                 {generatedRecipe.steps.map((step, idx) => (
                   <View key={idx} style={styles.step}>
                     <View style={[styles.stepNum, { backgroundColor: palette.primary }]}>
-                      <AppText style={{ color: palette.primaryContrast, fontWeight: '700', fontSize: 13 }}>
+                      <AppText variant="captionStrong" style={{ color: palette.primaryContrast }}>
                         {idx + 1}
                       </AppText>
                     </View>

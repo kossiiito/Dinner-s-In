@@ -98,7 +98,7 @@ export function DeleteAccountModal({ visible, onClose, onConfirm, busy, error }:
             />
 
             {shownError ? (
-              <AppText style={{ color: palette.danger, fontSize: 13 }}>{shownError}</AppText>
+              <AppText variant="caption" style={{ color: palette.danger }}>{shownError}</AppText>
             ) : null}
 
             <View style={styles.actions}>

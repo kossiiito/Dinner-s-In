@@ -5,7 +5,17 @@ import { typography } from '@/shared/theme/typography';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 
 type Props = TextProps & {
-  variant?: 'title' | 'subtitle' | 'body' | 'muted' | 'label' | 'cardTitle' | 'meta' | 'caption';
+  variant?:
+    | 'title'
+    | 'subtitle'
+    | 'body'
+    | 'muted'
+    | 'label'
+    | 'cardTitle'
+    | 'meta'
+    | 'caption'
+    | 'emphasis'
+    | 'captionStrong';
 };
 
 export function AppText({ variant = 'body', style, ...rest }: Props) {
@@ -20,6 +30,8 @@ export function AppText({ variant = 'body', style, ...rest }: Props) {
     cardTitle: { ...typography.cardTitle, color: palette.text },
     meta: { ...typography.meta, color: palette.textMuted },
     caption: { ...typography.caption, color: palette.textMuted },
+    emphasis: { ...typography.emphasis, color: palette.text },
+    captionStrong: { ...typography.captionStrong, color: palette.text },
   }[variant];
 
   return <RNText style={[styles.base, variantStyle, style]} {...rest} />;
