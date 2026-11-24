@@ -229,7 +229,7 @@ export const bg = {
     allergenWarningBody:
       'This recipe may contain ingredients you avoid. Check carefully before cooking.',
     restrictionsNotReady:
-      'Allergen restrictions are not ready yet. Wait until they load before cooking, saving, or shopping from this recipe.',
+      'Allergen restrictions are not ready yet. Wait until they load before generating, cooking, saving, or shopping from a recipe.',
     allergenViolationsLabel: 'Possible matches:',
     regenerateSafe: 'Generate a safer recipe',
     mealLogged: 'Meal logged to today\'s nutrition.',

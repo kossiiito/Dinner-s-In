@@ -56,6 +56,7 @@ import {
   type RecipeReportReason,
 } from '@/features/suggestions/services/recipeEvents';
 import { formatIngredientLine } from '@/features/suggestions/utils/formatIngredientLine';
+import { canRequestRecipe } from '@/features/suggestions/utils/generationGate';
 import { assessPantryViability } from '@/features/suggestions/utils/pantryViability';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { NUTRITION_DISCLAIMER } from '@/shared/constants/legal';
@@ -244,7 +245,11 @@ export function SuggestionsScreen({ navigation, route }: Props) {
     },
   );
   const favorited = isFavorite(recipeId);
-  const canGenerate = Boolean(userId) && ingredients.length > 0;
+  const canGenerate = canRequestRecipe({
+    userId,
+    ingredientCount: ingredients.length,
+    restrictionsReady,
+  });
   const parsedServings = Math.min(12, Math.max(1, servingsCount));
   const mealPreferencesForGeneration = useMemo(
     () => mergeMealPreferences(mealPreferences, sessionPreferences),
@@ -305,7 +310,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
 
   const handleGenerate = (options?: { forceRefresh?: boolean; pantryMode?: PantryMode }) => {
     const mode = options?.pantryMode ?? pantryMode;
-    if (!userId || ingredients.length === 0) return;
+    if (!canGenerate) return;
     if (mode === 'pantry_only') {
       const dietForViability = [
         ...dietTags,
@@ -386,7 +391,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   };
 
   const handleShowAnother = () => {
-    if (!userId || ingredients.length === 0 || pool.isPending) return;
+    if (!canGenerate || pool.isPending) return;
     if (poolView.kind === 'recipe') {
       const poolRecipeId = poolView.recipe.poolRecipeId;
       if (poolRecipeId && openedFor.current !== poolRecipeId && skippedFor.current !== poolRecipeId) {
@@ -603,7 +608,9 @@ export function SuggestionsScreen({ navigation, route }: Props) {
       ? bg.suggestions.needIngredients
       : userId && isUseSoonMode && useSoonItems.length === 0
         ? bg.suggestions.useSoonEmpty
-        : null;
+        : !restrictionsReady
+          ? bg.suggestions.restrictionsNotReady
+          : null;
   const dockExtra = blockMessage ? 36 : 0;
 
   return (
