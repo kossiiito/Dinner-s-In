@@ -138,22 +138,175 @@ describe('planRecipeDeductions', () => {
     ]);
   });
 
-  test('matches chicken and chicken breast in both directions', () => {
-    const shorter = planRecipeDeductions(
-      [pantryItem({ id: 'chicken', name: 'Chicken', quantity: 500, unit: 'g' })],
-      [ingredient('Chicken breast', 300, 'g')],
-    );
-    expect(shorter.actions).toEqual([
-      { pantryItemId: 'chicken', action: 'update', name: 'Chicken', newQuantity: 200 },
-    ]);
-
-    const longer = planRecipeDeductions(
+  test('a generic recipe ingredient uses a more specific pantry item', () => {
+    const plan = planRecipeDeductions(
       [pantryItem({ id: 'breast', name: 'Chicken breast', quantity: 500, unit: 'g' })],
       [ingredient('Chicken', 300, 'g')],
     );
-    expect(longer.actions).toEqual([
+    expect(plan.actions).toEqual([
       { pantryItemId: 'breast', action: 'update', name: 'Chicken breast', newQuantity: 200 },
     ]);
+  });
+
+  test('a more specific recipe ingredient does not use a generic pantry item', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'chicken', name: 'Chicken', quantity: 500, unit: 'g' })],
+      [ingredient('Chicken breast', 300, 'g')],
+    );
+    expect(plan.actions).toEqual([]);
+    expect(plan.skipped).toEqual(['Chicken breast']);
+  });
+
+  test('coconut milk does not decrement plain milk', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'milk', name: 'Milk', quantity: 1000, unit: 'ml' })],
+      [ingredient('Coconut milk', 400, 'ml')],
+    );
+    expect(plan.actions).toEqual([]);
+    expect(plan.skipped).toEqual(['Coconut milk']);
+  });
+
+  test('olive oil is a baseline staple and never decrements plain oil', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'oil', name: 'Oil', quantity: 500, unit: 'ml' })],
+      [ingredient('Olive oil', 30, 'ml')],
+    );
+    expect(plan).toEqual({ actions: [], skipped: [] });
+  });
+
+  test('peanut butter does not decrement plain butter', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'butter', name: 'Butter', quantity: 250, unit: 'g' })],
+      [ingredient('Peanut butter', 50, 'g')],
+    );
+    expect(plan.actions).toEqual([]);
+    expect(plan.skipped).toEqual(['Peanut butter']);
+  });
+
+  test('plain milk does not decrement coconut milk or a derivative of the product', () => {
+    const coconut = planRecipeDeductions(
+      [pantryItem({ id: 'coconut', name: 'Coconut milk', quantity: 400, unit: 'ml' })],
+      [ingredient('Milk', 200, 'ml')],
+    );
+    expect(coconut.actions).toEqual([]);
+    expect(coconut.skipped).toEqual(['Milk']);
+
+    const paste = planRecipeDeductions(
+      [pantryItem({ id: 'paste', name: 'Tomato paste', quantity: 2, unit: 'pcs' })],
+      [ingredient('Tomato', 1, 'pcs')],
+    );
+    expect(paste.actions).toEqual([]);
+  });
+
+  test('an exact match wins over a longer name listed first', () => {
+    const plan = planRecipeDeductions(
+      [
+        pantryItem({ id: 'coconut', name: 'Coconut milk', quantity: 400, unit: 'ml' }),
+        pantryItem({ id: 'milk', name: 'Milk', quantity: 1000, unit: 'ml' }),
+      ],
+      [ingredient('Milk', 200, 'ml')],
+    );
+    expect(plan.actions).toEqual([
+      { pantryItemId: 'milk', action: 'update', name: 'Milk', newQuantity: 800 },
+    ]);
+  });
+
+  test('the closest fuzzy candidate is used when several fit', () => {
+    const plan = planRecipeDeductions(
+      [
+        pantryItem({ id: 'long', name: 'Sweet cherry tomatoes', quantity: 4, unit: 'pcs' }),
+        pantryItem({ id: 'short', name: 'Cherry tomatoes', quantity: 4, unit: 'pcs' }),
+      ],
+      [ingredient('Tomato', 1, 'pcs')],
+    );
+    expect(plan.actions).toEqual([
+      { pantryItemId: 'short', action: 'update', name: 'Cherry tomatoes', newQuantity: 3 },
+    ]);
+  });
+
+  test('a pantry item with a quantity but no unit is not wiped by a weight', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'chicken', name: 'Chicken', quantity: 2 })],
+      [ingredient('Chicken', 500, 'g')],
+    );
+    expect(plan.actions).toEqual([
+      { pantryItemId: 'chicken', action: 'update', name: 'Chicken', newQuantity: 1 },
+    ]);
+  });
+
+  test('a unitless pantry quantity of one is used up by a weight', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'chicken', name: 'Chicken', quantity: 1 })],
+      [ingredient('Chicken', 500, 'g')],
+    );
+    expect(plan.actions).toEqual([{ pantryItemId: 'chicken', action: 'remove', name: 'Chicken' }]);
+  });
+
+  test('a unitless pantry quantity still subtracts a unitless or count amount', () => {
+    const plan = planRecipeDeductions(
+      [
+        pantryItem({ id: 'eggs', name: 'Eggs', quantity: 6 }),
+        pantryItem({ id: 'onion', name: 'Onion', quantity: 4 }),
+      ],
+      [ingredient('Eggs', 2, ''), ingredient('Onion', 1, 'count')],
+    );
+    expect(plan.actions).toEqual([
+      { pantryItemId: 'eggs', action: 'update', name: 'Eggs', newQuantity: 4 },
+      { pantryItemId: 'onion', action: 'update', name: 'Onion', newQuantity: 3 },
+    ]);
+  });
+
+  test('a recipe amount without a unit does not subtract grams from a weight item', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'flour', name: 'Flour', quantity: 500, unit: 'g' })],
+      [ingredient('Flour', 2, '')],
+    );
+    expect(plan.actions).toEqual([
+      { pantryItemId: 'flour', action: 'update', name: 'Flour', newQuantity: 499 },
+    ]);
+  });
+
+  test('a recipe amount without a unit still subtracts from a piece-counted item', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'eggs', name: 'Eggs', quantity: 6, unit: 'pcs' })],
+      [ingredient('Egg', 3, '')],
+    );
+    expect(plan.actions).toEqual([
+      { pantryItemId: 'eggs', action: 'update', name: 'Eggs', newQuantity: 3 },
+    ]);
+  });
+
+  test('ignores an ingredient with a negative or non-finite amount', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'milk', name: 'Milk', quantity: 500, unit: 'ml' })],
+      [ingredient('Milk', -100, 'ml'), ingredient('Milk', Number.NaN, 'ml')],
+    );
+    expect(plan).toEqual({ actions: [], skipped: [] });
+  });
+
+  test('removes an item whose quantity is already zero', () => {
+    const plan = planRecipeDeductions(
+      [pantryItem({ id: 'milk', name: 'Milk', quantity: 0, unit: 'ml' })],
+      [ingredient('Milk', 100, 'ml')],
+    );
+    expect(plan.actions).toEqual([{ pantryItemId: 'milk', action: 'remove', name: 'Milk' }]);
+  });
+
+  test('cooking the same recipe twice cannot go below zero', () => {
+    const recipe = [ingredient('Milk', 300, 'ml')];
+    const first = planRecipeDeductions(
+      [pantryItem({ id: 'milk', name: 'Milk', quantity: 500, unit: 'ml' })],
+      recipe,
+    );
+    expect(first.actions).toEqual([
+      { pantryItemId: 'milk', action: 'update', name: 'Milk', newQuantity: 200 },
+    ]);
+
+    const second = planRecipeDeductions(
+      [pantryItem({ id: 'milk', name: 'Milk', quantity: 200, unit: 'ml' })],
+      recipe,
+    );
+    expect(second.actions).toEqual([{ pantryItemId: 'milk', action: 'remove', name: 'Milk' }]);
   });
 
   test('matches a cyrillic word inside a longer pantry name', () => {

@@ -15,41 +15,70 @@ function normalizeName(name: string): string {
   return name.trim().toLowerCase();
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function nameTokens(name: string): string[] {
+  return normalizeName(name).match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+/** Same word, tolerating an English plural (egg/eggs, tomato/tomatoes). */
+function sameWord(a: string, b: string): boolean {
+  if (a === b) return true;
+  for (const suffix of ['s', 'es']) {
+    if (a + suffix === b || b + suffix === a) return true;
+  }
+  return false;
 }
 
 /**
- * Whole word, with an optional English plural (s/es) on the needle.
- * Unicode letter/number bounds: `\b` does not treat Cyrillic as a word edge.
+ * Extra pantry words that make a different product: "coconut milk" is not milk and
+ * "tomato paste" is not a tomato. A pantry name carrying one of these never fuzzy-matches.
  */
-function matchesWholeWord(haystack: string, needle: string): boolean {
-  if (!needle || !haystack) return false;
-  const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}])${escapeRegExp(needle)}(?:es|s)?(?![\\p{L}\\p{N}])`,
-    'u',
-  );
-  return pattern.test(haystack);
-}
+const PRODUCT_CHANGING_WORDS = new Set([
+  'coconut', 'almond', 'soy', 'soya', 'oat', 'rice', 'peanut', 'olive', 'sesame', 'sunflower',
+  'cocoa', 'paste', 'sauce', 'juice', 'powder', 'stock', 'broth', 'puree', 'syrup', 'extract',
+  'кокосово', 'бадемово', 'соево', 'овесено', 'маслиново', 'слънчогледово', 'паста', 'сос', 'сок',
+]);
 
+/**
+ * Exact name first (plural-tolerant). Otherwise a fuzzy match only when the recipe is the
+ * generic side: every recipe word is in the pantry name ("tomato" uses "cherry tomatoes"),
+ * and the pantry name adds no product-changing word. The reverse ("olive oil" using a plain
+ * "oil") never matches, because a generic pantry item cannot stand in for a specific product.
+ * Among fuzzy candidates the one with the fewest extra words wins.
+ */
 function findPantryMatch(items: PantryItem[], ingredientName: string): PantryItem | undefined {
   const target = normalizeName(ingredientName);
   if (!target) return undefined;
 
-  const exact = items.find((item) => normalizeName(item.name) === target);
+  const exact = items.find((item) => sameWord(normalizeName(item.name), target));
   if (exact) return exact;
 
-  return items.find((item) => {
-    const pantryName = normalizeName(item.name);
-    return matchesWholeWord(pantryName, target) || matchesWholeWord(target, pantryName);
-  });
+  const recipeWords = nameTokens(target);
+  if (recipeWords.length === 0) return undefined;
+
+  let best: { item: PantryItem; extra: number } | undefined;
+  for (const item of items) {
+    const pantryWords = nameTokens(item.name);
+    const coversRecipe = recipeWords.every((word) =>
+      pantryWords.some((pantryWord) => sameWord(pantryWord, word)),
+    );
+    if (!coversRecipe) continue;
+    const extraWords = pantryWords.filter(
+      (pantryWord) => !recipeWords.some((word) => sameWord(pantryWord, word)),
+    );
+    if (extraWords.some((word) => PRODUCT_CHANGING_WORDS.has(word))) continue;
+    if (!best || extraWords.length < best.extra) best = { item, extra: extraWords.length };
+  }
+  return best?.item;
 }
 
+const COUNT_UNITS = new Set(['pcs', 'pc', 'count', 'piece', 'pieces']);
+
 function unitsCompatible(pantryUnit?: string, recipeUnit?: string): boolean {
-  if (!pantryUnit || !recipeUnit) return true;
-  const a = pantryUnit.trim().toLowerCase();
-  const b = recipeUnit.trim().toLowerCase();
+  const a = pantryUnit?.trim().toLowerCase() ?? '';
+  const b = recipeUnit?.trim().toLowerCase() ?? '';
   if (a === b) return true;
+  // A missing unit means "pieces". It cannot be compared with grams or millilitres.
+  if (!a || !b) return COUNT_UNITS.has(a || b);
   if ((a === 'g' && b === 'kg') || (a === 'kg' && b === 'g')) return true;
   if ((a === 'ml' && b === 'l') || (a === 'l' && b === 'ml')) return true;
   return false;
@@ -126,7 +155,7 @@ export function planRecipeDeductions(
         pantryItemId: match.id,
         action: 'update',
         name: match.name,
-        newQuantity: remaining,
+        newQuantity: Math.round(remaining * 100) / 100,
       });
     }
   }
