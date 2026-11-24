@@ -31,6 +31,8 @@ export class RevenueCatBillingAdapter implements BillingPort {
   private configured = false;
   private skippedExpoGo = false;
   private cachedTier: PlanTier = 'free';
+  /** Paywall and premium features sit behind sign-in, so signed out is always free. */
+  private signedIn = false;
   private offerings: PurchasesOfferings | null = null;
   private tierListeners = new Set<() => void>();
   private customerInfoListenerRegistered = false;
@@ -62,10 +64,18 @@ export class RevenueCatBillingAdapter implements BillingPort {
     const Purchases = await getPurchases();
     if (!Purchases) return;
 
+    // True only once the SDK is on this user, so a cached entitlement of the
+    // previous user never shows while logIn is pending or after it fails.
+    this.signedIn = false;
     if (this.configured) {
+      if (!userId) {
+        await this.signOut(Purchases);
+        return;
+      }
       try {
         this.registerCustomerInfoListener(Purchases);
-        if (userId) await Purchases.logIn(userId);
+        await Purchases.logIn(userId);
+        this.signedIn = true;
         await this.refreshTier();
       } catch (error) {
         if (__DEV__) {
@@ -93,6 +103,7 @@ export class RevenueCatBillingAdapter implements BillingPort {
       }
       await Purchases.configure({ apiKey, appUserID: userId });
       this.configured = true;
+      this.signedIn = Boolean(userId);
       this.registerCustomerInfoListener(Purchases);
       await this.refreshTier();
     } catch (error) {
@@ -199,12 +210,31 @@ export class RevenueCatBillingAdapter implements BillingPort {
   private applyCustomerInfo(info: CustomerInfo): void {
     const previousTier = this.cachedTier;
     const entitlement = info.entitlements.active[PREMIUM_ENTITLEMENT];
-    if (entitlement?.isActive) {
+    if (this.signedIn && entitlement?.isActive) {
       this.cachedTier = 'premium';
     } else {
       this.cachedTier = 'free';
     }
     if (previousTier !== this.cachedTier) this.notifyTierListeners();
+  }
+
+  /**
+   * Drops the previous user's entitlement before logOut settles. An offline or
+   * failed logOut leaves the SDK on the old user; signedIn stays false, so its
+   * cached entitlement never shows. Error 22 means the SDK is already anonymous.
+   */
+  private async signOut(Purchases: PurchasesModule['default']): Promise<void> {
+    const previousTier = this.cachedTier;
+    this.cachedTier = 'free';
+    if (previousTier !== 'free') this.notifyTierListeners();
+    try {
+      await Purchases.logOut();
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      if (code !== Purchases.PURCHASES_ERROR_CODE.LOG_OUT_ANONYMOUS_USER_ERROR && __DEV__) {
+        console.warn('[billing] RevenueCat logOut failed', error);
+      }
+    }
   }
 
   private registerCustomerInfoListener(Purchases: PurchasesModule['default']): void {

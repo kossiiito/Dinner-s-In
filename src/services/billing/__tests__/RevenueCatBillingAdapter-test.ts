@@ -151,4 +151,95 @@ describe('RevenueCatBillingAdapter', () => {
     purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('premium'));
     expect(await adapter.getPlanTier()).toBe('premium');
   });
+
+  describe('sign-out', () => {
+    async function signedInPremium() {
+      purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('premium'));
+      const adapter = new RevenueCatBillingAdapter();
+      const onTierChange = jest.fn();
+      adapter.subscribeToTierChanges(onTierChange);
+      await adapter.configure('user-1');
+      onTierChange.mockClear();
+      return { adapter, onTierChange };
+    }
+
+    test('logs the SDK out, drops to free and notifies listeners', async () => {
+      const { adapter, onTierChange } = await signedInPremium();
+      purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('free'));
+
+      await adapter.configure(undefined);
+
+      expect(purchasesMock.logOut).toHaveBeenCalledTimes(1);
+      expect(onTierChange).toHaveBeenCalled();
+      expect(await adapter.getPlanTier()).toBe('free');
+    });
+
+    test('treats the "already anonymous" SDK error as signed out', async () => {
+      const { adapter } = await signedInPremium();
+      purchasesMock.logOut.mockRejectedValue(
+        Object.assign(new Error('LogOut was called but the current user is anonymous.'), { code: '22' }),
+      );
+      purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('free'));
+
+      await expect(adapter.configure(undefined)).resolves.toBeUndefined();
+
+      expect(await adapter.getPlanTier()).toBe('free');
+    });
+
+    test('drops to free even when logOut fails offline', async () => {
+      const { adapter, onTierChange } = await signedInPremium();
+      purchasesMock.logOut.mockRejectedValue(Object.assign(new Error('offline'), { code: '10' }));
+      // The SDK still holds the previous user's cached entitlement.
+      purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('premium'));
+
+      await expect(adapter.configure(undefined)).resolves.toBeUndefined();
+
+      expect(onTierChange).toHaveBeenCalled();
+      expect(await adapter.getPlanTier()).toBe('free');
+    });
+
+    test('a different user signing in afterwards gets their own tier', async () => {
+      const { adapter } = await signedInPremium();
+      purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('free'));
+
+      await adapter.configure(undefined);
+      await adapter.configure('user-2');
+
+      expect(purchasesMock.logIn).toHaveBeenLastCalledWith('user-2');
+      expect(await adapter.getPlanTier()).toBe('free');
+    });
+
+    test('the next user stays free while logIn is still switching the SDK', async () => {
+      const { adapter } = await signedInPremium();
+      purchasesMock.logOut.mockRejectedValue(Object.assign(new Error('offline'), { code: '10' }));
+      await adapter.configure(undefined);
+
+      let finishLogIn: () => void = () => undefined;
+      purchasesMock.logIn.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finishLogIn = () => resolve({ customerInfo: customerInfoWithTier('free') });
+          }),
+      );
+      // The SDK still reports user-1's cached premium until logIn resolves.
+      purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('premium'));
+      const switching = adapter.configure('user-2');
+
+      expect(await adapter.getPlanTier()).toBe('free');
+      purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('free'));
+      finishLogIn();
+      await switching;
+      expect(await adapter.getPlanTier()).toBe('free');
+    });
+
+    test('does not call logOut when the app starts signed out', async () => {
+      const adapter = new RevenueCatBillingAdapter();
+
+      await adapter.configure(undefined);
+
+      expect(purchasesMock.configure).toHaveBeenCalledWith({ apiKey: 'test_rc_key', appUserID: undefined });
+      expect(purchasesMock.logOut).not.toHaveBeenCalled();
+      expect(await adapter.getPlanTier()).toBe('free');
+    });
+  });
 });
