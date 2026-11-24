@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 
-import type { PantryItem } from '@/features/pantry/state/pantryStore';
+import { pantryNameKey, type PantryItem } from '@/features/pantry/state/pantryStore';
 import { bg } from '@/shared/i18n/strings';
 import { isExpoGo } from '@/shared/platform/expoRuntime';
 
@@ -89,8 +89,30 @@ function buildNotificationCopy(item: PantryItem): { title: string; body: string 
 }
 
 /**
+ * One reminder per product. Pantry rows are unique by name key, and the row id changes
+ * when a local row syncs to the cloud, so the name key is the stable handle.
+ */
+export function pantryReminderIdentifier(name: string): string {
+  return `pantry-reminder:${pantryNameKey(name)}`;
+}
+
+/** Best-effort: a failed cancel must never block removing or consuming an item. */
+export async function cancelPantryReminder(name: string): Promise<void> {
+  try {
+    const Notifications = await getNotifications();
+    if (!Notifications) return;
+    await Notifications.cancelScheduledNotificationAsync(pantryReminderIdentifier(name));
+  } catch (error) {
+    if (__DEV__) {
+      console.warn('[notifications] Cancel failed', error);
+    }
+  }
+}
+
+/**
  * Schedule local notifications for pantry items that have reminder_at.
- * Skips past dates. Best-effort — failures do not block pantry save.
+ * Each item has a stable identifier: an earlier reminder is cancelled first, and an item
+ * without a future reminder loses its old one. Best-effort — failures do not block pantry save.
  * No-op in Expo Go (Android push removed from Expo Go in SDK 53+).
  */
 export async function schedulePantryReminders(items: PantryItem[]): Promise<number> {
@@ -118,6 +140,8 @@ export async function schedulePantryReminders(items: PantryItem[]): Promise<numb
   const now = Date.now();
 
   for (const item of items) {
+    await cancelPantryReminder(item.name);
+
     if (!item.reminderAt) continue;
     const when = new Date(item.reminderAt).getTime();
     if (Number.isNaN(when) || when <= now + 60_000) continue;
@@ -127,6 +151,7 @@ export async function schedulePantryReminders(items: PantryItem[]): Promise<numb
 
     try {
       await Notifications.scheduleNotificationAsync({
+        identifier: pantryReminderIdentifier(item.name),
         content: {
           title: copy.title,
           body: copy.body,

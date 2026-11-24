@@ -14,6 +14,7 @@ import {
 
 import type { RootStackParamList } from '@/app/navigation/types';
 import { useGettingStartedStore } from '@/features/home/state/gettingStartedStore';
+import { getTodayDateString } from '@/features/nutrition/hooks/useNutritionLogs';
 import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
 import { pantryNameKey, usePantryStore, type PantryItem } from '@/features/pantry/state/pantryStore';
 import { ScanDropzone } from '@/features/receipt/components/ScanDropzone';
@@ -377,7 +378,7 @@ export function ReceiptScanScreen({ navigation }: Props) {
 
     setSaving(true);
     try {
-      const purchasedAt = purchaseDate ?? new Date().toISOString().slice(0, 10);
+      const purchasedAt = purchaseDate ?? getTodayDateString();
       const toAdd: Omit<PantryItem, 'id'>[] = selected.map((item) => ({
         name: item.name.trim(),
         quantity: item.quantity ?? undefined,

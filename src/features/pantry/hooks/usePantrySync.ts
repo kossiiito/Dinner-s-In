@@ -2,6 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
+import {
+  cancelPantryReminder,
+  schedulePantryReminders,
+} from '@/features/receipt/utils/scheduleReminders';
 import { formatSupabaseNetworkError, getSupabase } from '@/shared/api/supabase';
 import { bg } from '@/shared/i18n/strings';
 
@@ -106,6 +110,14 @@ function collapsePantryIds(
     };
   }
   return next;
+}
+
+/** The reminder id is the name key, so a rename moves the reminder to the new name. */
+function renameReminder(before: PantryItem, after: PantryItem): void {
+  if (pantryNameKey(before.name) === pantryNameKey(after.name)) return;
+  void cancelPantryReminder(before.name);
+  // Scheduling asks for notification permission, so only items that had a reminder.
+  if (after.reminderAt) void schedulePantryReminders([after]).catch(() => 0);
 }
 
 export function usePantryRemoteList(userId?: string) {
@@ -496,7 +508,10 @@ export function usePantrySyncController() {
 
       updateItem(id, patch);
 
-      if (!userId) return;
+      if (!userId) {
+        renameReminder(previous, { ...previous, ...patch });
+        return;
+      }
 
       try {
         if (isSupabaseId(id)) {
@@ -518,6 +533,7 @@ export function usePantrySyncController() {
         setLastError(null);
         setLastSyncedAt(new Date());
         void qc.invalidateQueries({ queryKey: ['pantry', userId] });
+        renameReminder(previous, { ...previous, ...patch });
       } catch (err) {
         const { id: _discard, ...previousPatch } = previous;
         updateItem(id, previousPatch);
@@ -542,11 +558,15 @@ export function usePantrySyncController() {
       }
       removeItem(id);
 
-      if (!syncRemote || !userId) return;
+      if (!syncRemote || !userId) {
+        void cancelPantryReminder(item.name);
+        return;
+      }
 
       try {
         await deletePantryItemById(userId, item.id);
         usePantryStore.getState().removeTombstone(item.id);
+        void cancelPantryReminder(item.name);
         setLastError(null);
         setLastSyncedAt(new Date());
         void qc.invalidateQueries({ queryKey: ['pantry', userId] });
