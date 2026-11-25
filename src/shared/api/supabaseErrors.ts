@@ -111,7 +111,9 @@ export function formatSupabaseNetworkError(error: unknown): string {
   const configError = getSupabaseConfigError();
   if (configError) return configError;
 
-  const msg = error instanceof Error ? error.message : String(error);
+  // PostgREST errors are plain objects; String() would give "[object Object]".
+  const message = (error as { message?: unknown } | null | undefined)?.message;
+  const msg = typeof message === 'string' ? message : String(error);
   if (/network request failed/i.test(msg) || /failed to fetch/i.test(msg)) {
     return (
       'Cannot reach Supabase (Network request failed). Check that EXPO_PUBLIC_SUPABASE_URL ' +

@@ -1,4 +1,9 @@
-import { readEdgeFunctionErrorMessage } from '@/shared/api/supabaseErrors';
+import { formatSupabaseNetworkError, readEdgeFunctionErrorMessage } from '@/shared/api/supabaseErrors';
+
+// A configured project, so the formatter reaches the error itself.
+jest.mock('@/shared/api/env', () => ({
+  env: { supabaseUrl: 'https://ref.supabase.co', supabaseAnonKey: 'test-anon-key' },
+}));
 
 const generic = 'Edge Function returned a non-2xx status code';
 
@@ -67,6 +72,21 @@ describe('readEdgeFunctionErrorMessage', () => {
   test('uses the fallback when nothing readable is present', async () => {
     await expect(readEdgeFunctionErrorMessage(null, null, 'Failed to scan receipt')).resolves.toBe(
       'Failed to scan receipt',
+    );
+  });
+});
+
+describe('formatSupabaseNetworkError', () => {
+  // postgrest-js returns plain objects, not Error instances.
+  test('keeps the message of a PostgREST error object', () => {
+    expect(formatSupabaseNetworkError({ message: 'permission denied', code: '42501' })).toBe(
+      'permission denied',
+    );
+  });
+
+  test('recognises a network failure inside a PostgREST error object', () => {
+    expect(formatSupabaseNetworkError({ message: 'TypeError: Network request failed' })).toMatch(
+      /Cannot reach Supabase/,
     );
   });
 });
