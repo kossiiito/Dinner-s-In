@@ -70,6 +70,16 @@ describe('AnalyticsBootstrap', () => {
     expect(mockSetIdentity).toHaveBeenLastCalledWith('user-2', false);
   });
 
+  test('records app_open again after signing out and back in', async () => {
+    mockConsent = true;
+    const view = await render(<AnalyticsBootstrap />);
+    mockAuth = { userId: undefined, isLoading: false };
+    await view.rerender(<AnalyticsBootstrap />);
+    mockAuth = { userId: 'user-1', isLoading: false };
+    await view.rerender(<AnalyticsBootstrap />);
+    expect(mockTrack).toHaveBeenCalledTimes(2);
+  });
+
   test('stays off while auth is loading', async () => {
     mockAuth = { userId: 'user-1', isLoading: true };
     mockConsent = true;

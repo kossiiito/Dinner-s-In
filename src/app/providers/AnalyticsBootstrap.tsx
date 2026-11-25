@@ -21,7 +21,8 @@ export function AnalyticsBootstrap() {
 
   useEffect(() => {
     analyticsQueue.setIdentity(owner, enabled);
-    // One app_open per account per launch; returns from background add their own.
+    if (owner === null) openedFor.current = null;
+    // One app_open per signed-in session; returns from background add their own.
     if (enabled && owner && openedFor.current !== owner) {
       openedFor.current = owner;
       track({ name: 'app_open', props: {} });

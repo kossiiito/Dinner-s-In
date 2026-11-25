@@ -5,7 +5,6 @@ import { getSupabase } from '@/shared/api/supabase';
 export type AnalyticsConsentState = {
   /** undefined until this account's choice has loaded; treat as off. */
   consent: boolean | undefined;
-  loadFailed: boolean;
   setConsent: (next: boolean) => void;
   isSaving: boolean;
   saveFailed: boolean;
@@ -57,7 +56,6 @@ export function useAnalyticsConsent(userId: string | undefined): AnalyticsConsen
 
   return {
     consent: userId ? query.data : undefined,
-    loadFailed: query.isError,
     setConsent: (next: boolean) => mutation.mutate(next),
     isSaving: mutation.isPending,
     saveFailed: mutation.isError,

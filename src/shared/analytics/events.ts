@@ -22,5 +22,3 @@ export type AnalyticsEvent =
   | { name: 'subscribe_failed'; props: { plan: Plan } }
   | { name: 'dinner_share_created'; props: NoProps }
   | { name: 'dinner_share_joined'; props: NoProps };
-
-export type AnalyticsEventName = AnalyticsEvent['name'];
