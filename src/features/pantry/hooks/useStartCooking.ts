@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { useNutritionLogs } from '@/features/nutrition/hooks/useNutritionLogs';
 import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
@@ -26,11 +26,21 @@ export type CookRecipeContext = Pick<
   sessionId?: string | null;
 };
 
+export type StartCookingOptions = {
+  /**
+   * Runs when the flow is over: a deduction landed and the meal was recorded, or nothing in the
+   * pantry matched. Not when every deduction failed, so the user can retry.
+   */
+  onFinished?: () => void;
+};
+
 export function useStartCooking() {
   const { updateItemAndSync, removeItemAndSync } = usePantrySyncController();
   const { addFromFavorite, userId: nutritionUserId } = useNutritionLogs();
   const { restrictions, ready } = useActiveAllergenRestrictions();
   const [isDeducting, setIsDeducting] = useState(false);
+  // Dialogs queue, so a fast double tap can leave two confirms; only one may deduct at a time.
+  const deductingRef = useRef(false);
 
   const logMealNutrition = useCallback(
     async (recipe: CookRecipeContext | undefined) => {
@@ -52,7 +62,7 @@ export function useStartCooking() {
   );
 
   const applyDeductions = useCallback(
-    async (ingredients: RecipeIngredient[], recipe?: CookRecipeContext) => {
+    async (ingredients: RecipeIngredient[], recipe?: CookRecipeContext, onFinished?: () => void) => {
       const pantryItems = usePantryStore.getState().items;
       const { actions, skipped } = planRecipeDeductions(pantryItems, ingredients);
 
@@ -61,6 +71,7 @@ export function useStartCooking() {
           title: bg.suggestions.startCookingTitle,
           message: bg.suggestions.startCookingNothing,
         });
+        onFinished?.();
         return;
       }
 
@@ -90,12 +101,13 @@ export function useStartCooking() {
         message: summary.message + mealLoggedSuffix,
       });
       void recordFreemiumAction('start_cooking');
+      onFinished?.();
     },
     [logMealNutrition, removeItemAndSync, updateItemAndSync],
   );
 
   const startCooking = useCallback(
-    (ingredients: RecipeIngredient[], recipe?: CookRecipeContext) => {
+    (ingredients: RecipeIngredient[], recipe?: CookRecipeContext, options?: StartCookingOptions) => {
       const steps = recipe?.steps ?? [];
       const title = recipe?.title ?? '';
       if (ingredients.length === 0 && !title.trim() && steps.length === 0) return;
@@ -123,13 +135,18 @@ export function useStartCooking() {
             label: bg.suggestions.startCooking,
             tone: 'primary',
             onPress: () => {
+              if (deductingRef.current) return;
+              deductingRef.current = true;
               setIsDeducting(true);
               recordRecipeInteraction({
                 poolRecipeId: recipe?.poolRecipeId,
                 event: 'started_cooking',
                 sessionId: recipe?.sessionId,
               });
-              void applyDeductions(ingredients, recipe).finally(() => setIsDeducting(false));
+              void applyDeductions(ingredients, recipe, options?.onFinished).finally(() => {
+                deductingRef.current = false;
+                setIsDeducting(false);
+              });
             },
           },
         ],

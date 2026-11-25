@@ -295,3 +295,121 @@ describe('useStartCooking pool events', () => {
     await waitFor(() => expect(cookingEvents()).toEqual(['started_cooking']));
   });
 });
+
+function confirmActions(): Array<() => void> {
+  const confirms: Array<() => void> = [];
+  for (const [options] of showAppDialogMock.mock.calls) {
+    const confirm = options.actions?.find((action) => action.tone === 'primary')?.onPress;
+    if (confirm) confirms.push(confirm);
+  }
+  return confirms;
+}
+
+describe('useStartCooking completion (cook mode Done)', () => {
+  beforeEach(() => {
+    mockUpdateItemAndSync.mockReset();
+    mockUpdateItemAndSync.mockResolvedValue(undefined);
+    mockRemoveItemAndSync.mockReset();
+    showAppDialogMock.mockClear();
+    supabaseRpc.mockClear();
+    useOnboardingStore.setState({ allergens: [], preferencesLoadFailed: false });
+    useFamilySelectionStore.setState({ activeProfileIds: [], activeShareId: null });
+    usePantryStore.setState({
+      items: [{ id: 'pasta', name: 'Pasta', quantity: 200, unit: 'g' }],
+    });
+  });
+
+  test('calls onFinished once after a deduction', async () => {
+    const onFinished = jest.fn();
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+
+    await act(async () => {
+      result.current.startCooking(
+        [{ name: 'Pasta', amount: 50, unit: 'g' }],
+        { title: 'Tomato pasta', steps: ['Boil the pasta.'] },
+        { onFinished },
+      );
+    });
+    await act(async () => {
+      confirmCooking();
+    });
+
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+  });
+
+  test('calls onFinished when nothing in the pantry matched, without recording the meal', async () => {
+    const onFinished = jest.fn();
+    usePantryStore.setState({ items: [] });
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+
+    await act(async () => {
+      result.current.startCooking(
+        [{ name: 'Pasta', amount: 50, unit: 'g' }],
+        { title: 'Tomato pasta', steps: ['Boil the pasta.'], poolRecipeId: POOL_RECIPE_ID },
+        { onFinished },
+      );
+    });
+    await act(async () => {
+      confirmCooking();
+    });
+
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+    expect(cookingEvents()).toEqual(['started_cooking']);
+  });
+
+  test('does not call onFinished when every deduction fails, so Done can be retried', async () => {
+    const onFinished = jest.fn();
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+
+    mockUpdateItemAndSync.mockRejectedValue(new Error('offline'));
+    await act(async () => {
+      result.current.startCooking(
+        [{ name: 'Pasta', amount: 50, unit: 'g' }],
+        { title: 'Tomato pasta', steps: ['Boil the pasta.'] },
+        { onFinished },
+      );
+    });
+    await act(async () => {
+      confirmCooking();
+    });
+    await waitFor(() =>
+      expect(showAppDialogMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ message: bg.suggestions.startCookingSyncFailed }),
+      ),
+    );
+    expect(onFinished).not.toHaveBeenCalled();
+  });
+
+  test('ignores a second confirm while a deduction is still running', async () => {
+    let release: () => void = () => undefined;
+    mockUpdateItemAndSync.mockImplementation(
+      () => new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const onFinished = jest.fn();
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+
+    const recipe = { title: 'Tomato pasta', steps: ['Boil the pasta.'] };
+    const ingredients = [{ name: 'Pasta', amount: 50, unit: 'g' }];
+    await act(async () => {
+      result.current.startCooking(ingredients, recipe, { onFinished });
+      result.current.startCooking(ingredients, recipe, { onFinished });
+    });
+    const [first, second] = confirmActions();
+    await act(async () => {
+      first?.();
+      second?.();
+    });
+    await act(async () => {
+      release();
+    });
+
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+    expect(mockUpdateItemAndSync).toHaveBeenCalledTimes(1);
+  });
+});
