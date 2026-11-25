@@ -51,7 +51,8 @@ export function MainTabBar({ state, descriptors, navigation }: BottomTabBarProps
   const activeColor = isDark ? palette.brassLight : palette.primary;
   const inactiveColor = isDark ? INACTIVE_DARK : palette.textMuted;
   const isGlass = Platform.OS === 'ios';
-  const solidColor = isDark ? palette.background : palette.card;
+  // The card surface keeps the solid (Android) island distinct from the dark screen background.
+  const solidColor = palette.card;
   const solidElevation = isDark ? 8 : 3;
   const glass = isDark ? NAVY_GLASS : LIGHT_GLASS;
   const blurIntensity = isDark ? 72 : 56;
@@ -97,7 +98,7 @@ export function MainTabBar({ state, descriptors, navigation }: BottomTabBarProps
             styles.island,
             {
               backgroundColor: isGlass ? 'transparent' : solidColor,
-              borderWidth: isGlass ? 1 : 0,
+              borderWidth: isGlass || isDark ? 1 : 0,
               borderColor: edgeColor,
             },
           ]}
