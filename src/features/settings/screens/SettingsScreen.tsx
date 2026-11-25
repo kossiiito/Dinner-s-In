@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Switch, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 
 import { hasEmailIdentity, signInMethodSummary } from '@/features/auth/accountSignInMethods';
@@ -23,6 +23,7 @@ import {
   openAdsPrivacyOptionsForm,
   resetAdsConsentForTesting,
 } from '@/shared/ads/adsConsent';
+import { useAnalyticsConsent } from '@/shared/analytics/useAnalyticsConsent';
 import { env } from '@/shared/api/env';
 import { spiceLabelsForIds } from '@/shared/constants/spices';
 import { bg } from '@/shared/i18n/strings';
@@ -81,6 +82,8 @@ type SettingsRowProps = {
   showChevron?: boolean;
   disabled?: boolean;
   external?: boolean;
+  /** Renders a switch instead of the chevron; the whole row toggles it. */
+  switchValue?: boolean;
 };
 
 function SettingsRow({
@@ -92,16 +95,18 @@ function SettingsRow({
   showChevron = true,
   disabled = false,
   external = false,
+  switchValue,
 }: SettingsRowProps) {
   const { palette } = useAppTheme();
   const titleColor = destructive ? palette.danger : palette.text;
   const pressedColor = palette.pressedOverlay;
+  const isSwitch = switchValue !== undefined;
 
   return (
     <Pressable
-      accessibilityRole={external ? 'link' : 'button'}
+      accessibilityRole={isSwitch ? 'switch' : external ? 'link' : 'button'}
       accessibilityLabel={subtitle ? `${title}. ${subtitle}` : title}
-      accessibilityState={{ disabled }}
+      accessibilityState={isSwitch ? { disabled, checked: switchValue } : { disabled }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [
@@ -117,7 +122,18 @@ function SettingsRow({
         </AppText>
         {subtitle ? <AppText variant="caption">{subtitle}</AppText> : null}
       </View>
-      {showChevron ? <Ionicons name="chevron-forward" size={18} color={palette.textMuted} /> : null}
+      {isSwitch ? (
+        <Switch
+          value={switchValue}
+          onValueChange={onPress}
+          disabled={disabled}
+          trackColor={{ true: palette.primary, false: palette.border }}
+          accessibilityElementsHidden
+          importantForAccessibility="no"
+        />
+      ) : showChevron ? (
+        <Ionicons name="chevron-forward" size={18} color={palette.textMuted} />
+      ) : null}
     </Pressable>
   );
 }
@@ -147,7 +163,8 @@ type Props = {
 
 export function SettingsScreen({ onOpenPaywall }: Props) {
   const { palette } = useAppTheme();
-  const { user, signOut } = useAuthSession();
+  const { user, userId, signOut } = useAuthSession();
+  const analyticsConsent = useAnalyticsConsent(userId);
   const allergens = useOnboardingStore((s) => s.allergens);
   const dietTags = useOnboardingStore((s) => s.dietTags);
   const mealPreferences = useOnboardingStore((s) => s.mealPreferences);
@@ -504,6 +521,16 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
                   external: true,
                 }
               : null,
+            userId
+              ? {
+                  title: bg.settings.analyticsConsent,
+                  subtitle: bg.settings.analyticsConsentHint,
+                  switchValue: analyticsConsent.consent === true,
+                  // Off until loaded, so a stale "off" is never saved over the account's choice.
+                  disabled: analyticsConsent.consent === undefined || analyticsConsent.isSaving,
+                  onPress: () => analyticsConsent.setConsent(analyticsConsent.consent !== true),
+                }
+              : null,
             adPrivacyAvailable
               ? {
                   title: bg.settings.adPrivacy,
@@ -516,6 +543,11 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
         {contactFailed ? (
           <AppText selectable variant="caption" style={{ color: palette.danger }}>
             {`${bg.settings.contactUsError} ${env.supportEmail}`}
+          </AppText>
+        ) : null}
+        {analyticsConsent.saveFailed ? (
+          <AppText variant="caption" style={{ color: palette.danger }}>
+            {bg.settings.analyticsConsentError}
           </AppText>
         ) : null}
         {adPrivacyMessage?.source === 'privacy' ? (

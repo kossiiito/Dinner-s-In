@@ -414,6 +414,10 @@ export const bg = {
     terms: 'Terms of service',
     contactUs: 'Contact us',
     contactUsError: 'No email app could be opened. Write to us at',
+    analyticsConsent: 'Share usage stats',
+    analyticsConsentHint:
+      'Counts of what you use, like recipes made or cook mode finished. Never your pantry, recipes, allergies or diet. Off unless you turn it on.',
+    analyticsConsentError: 'Could not save this choice. Please try again.',
     adPrivacy: 'Ad privacy options',
     adPrivacyHint: 'Change how Dinner\'s In uses your data for personalised ads.',
     adPrivacyError: 'The consent form is unavailable right now. Please try again later.',
