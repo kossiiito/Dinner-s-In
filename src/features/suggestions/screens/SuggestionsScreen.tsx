@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { LayoutChangeEvent, Pressable, ScrollView, ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { MainTabParamList } from '@/app/navigation/types';
@@ -159,6 +159,8 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   const openedFor = useRef<string | null>(null);
   const skippedFor = useRef<string | null>(null);
   const dislikedFor = useRef<string | null>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const scrollToNewRecipe = useRef(false);
   const generateResetRef = useRef(generate.reset);
   const poolResetRef = useRef(pool.reset);
   generateResetRef.current = generate.reset;
@@ -377,6 +379,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           }
           setPoolView({ kind: 'idle' });
           setExpanded(true);
+          scrollToNewRecipe.current = true;
           useGettingStartedStore.getState().markRecipeGenerated();
           setGeneratedTitles((previous) =>
             [...previous, result.title.trim()]
@@ -623,17 +626,39 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           ? bg.suggestions.restrictionsNotReady
           : null;
   const dockExtra = blockMessage ? 36 : 0;
+  // Mirrors the recipe card branch below. The card has its own actions, so the
+  // floating button only stays to show a generation in progress.
+  const recipeShown =
+    poolView.kind !== 'empty' &&
+    !pantryBlock &&
+    Boolean(generatedRecipe) &&
+    (showingPool || generation.revealed);
+  const showGenerateButton = !recipeShown || generation.busy;
+
+  // The card mounts after the progress animation, so scroll from its first layout.
+  const handleRecipeLayout = (event: LayoutChangeEvent) => {
+    if (!scrollToNewRecipe.current) return;
+    scrollToNewRecipe.current = false;
+    scrollRef.current?.scrollTo({
+      y: Math.max(0, event.nativeEvent.layout.y - topInset),
+      animated: !generation.reduceMotion,
+    });
+  };
 
   return (
-    <Screen padded edges={['left', 'right']}>
+    <Screen padded edges={['left', 'right']} statusBarBackground>
       <View style={styles.flex}>
         <ScrollView
+          ref={scrollRef}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           refreshControl={refreshControl}
           contentContainerStyle={[
             styles.content,
-            { paddingTop: topInset, paddingBottom: dockBottom + 56 + dockExtra + spacing.xl },
+            {
+              paddingTop: topInset,
+              paddingBottom: dockBottom + (showGenerateButton ? 56 : 0) + dockExtra + spacing.xl,
+            },
           ]}
         >
           {userId && (familyProfiles.length > 0 || hostShareId) ? (
@@ -765,7 +790,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
             />
           </Card>
         ) : generatedRecipe && (showingPool || generation.revealed) ? (
-          <Card>
+          <Card testID="generated-recipe" onLayout={handleRecipeLayout}>
             {isRecipeUnsafe ? (
               <View
                 style={[
@@ -992,27 +1017,31 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           onExplore={() => navigation.getParent()?.navigate('Paywall' as never)}
         />
         </ScrollView>
-        <View style={[styles.dock, { bottom: dockBottom, backgroundColor: palette.background }]}>
-          <LinearGradient
-            pointerEvents="none"
-            colors={[`${palette.background}00`, palette.background]}
-            style={styles.dockFade}
-          />
-          {blockMessage ? (
-            <AppText variant="caption" style={[styles.blockMessage, { color: palette.danger }]}>
-              {blockMessage}
-            </AppText>
-          ) : null}
-          <RecipeGenerationButton
-            title={bg.suggestions.generate}
-            busyLabel={generation.message}
-            busy={generation.busy}
-            progress={generation.progress}
-            disabled={!canGenerate || generation.busy}
-            onPress={() => handleGenerate()}
-            style={styles.generateButton}
-          />
-        </View>
+        {showGenerateButton || blockMessage ? (
+          <View style={[styles.dock, { bottom: dockBottom, backgroundColor: palette.background }]}>
+            <LinearGradient
+              pointerEvents="none"
+              colors={[`${palette.background}00`, palette.background]}
+              style={styles.dockFade}
+            />
+            {blockMessage ? (
+              <AppText variant="caption" style={[styles.blockMessage, { color: palette.danger }]}>
+                {blockMessage}
+              </AppText>
+            ) : null}
+            {showGenerateButton ? (
+              <RecipeGenerationButton
+                title={bg.suggestions.generate}
+                busyLabel={generation.message}
+                busy={generation.busy}
+                progress={generation.progress}
+                disabled={!canGenerate || generation.busy}
+                onPress={() => handleGenerate()}
+                style={styles.generateButton}
+              />
+            ) : null}
+          </View>
+        ) : null}
       </View>
     </Screen>
   );

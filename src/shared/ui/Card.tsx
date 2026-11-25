@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, View, ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, View, ViewProps, ViewStyle } from 'react-native';
 
 import { radius, spacing } from '@/shared/theme/spacing';
 import { cardShadow } from '@/shared/theme/shadows';
@@ -10,12 +10,16 @@ type Props = {
   onPress?: () => void;
   style?: ViewStyle;
   elevated?: boolean;
+  onLayout?: ViewProps['onLayout'];
+  testID?: string;
 };
 
-export function Card({ children, onPress, style, elevated = true }: Props) {
+export function Card({ children, onPress, style, elevated = true, onLayout, testID }: Props) {
   const { palette, scheme } = useAppTheme();
   const content = (
     <View
+      onLayout={onLayout}
+      testID={testID}
       style={[
         styles.card,
         elevated ? cardShadow(scheme) : null,

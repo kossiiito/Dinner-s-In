@@ -1,13 +1,17 @@
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
+import { ScrollView } from 'react-native';
 
 jest.mock('@/features/preferences/components/MealPreferencesSelector', () => ({
   MealPreferencesSelector: () => null,
 }));
 
 jest.mock('@/features/suggestions/components/RecipeGenerationPreview', () => ({
-  RecipeGenerationButton: () => null,
+  RecipeGenerationButton: ({ title }: { title: string }) => {
+    const { Text } = require('react-native');
+    return <Text>{title}</Text>;
+  },
   RecipeGenerationPreview: () => null,
 }));
 
@@ -38,13 +42,15 @@ import { renderWithTheme } from '@/test/renderWithTheme';
 const mockAddFavorite = jest.fn();
 const mockAddManyItems = jest.fn();
 
+let mockBusy = false;
+
 jest.mock('@/features/suggestions/hooks/useRecipeGenerationProgress', () => ({
   useRecipeGenerationProgress: () => ({
     progress: { value: 1 },
     stepIndex: 0,
     message: 'Done',
     revealed: true,
-    busy: false,
+    busy: mockBusy,
     reduceMotion: true,
   }),
 }));
@@ -61,7 +67,8 @@ const aiRecipe = {
   poolEnabled: false,
 };
 
-let mockGenerateData = aiRecipe;
+let mockGenerateData: typeof aiRecipe | undefined = aiRecipe;
+const mockMutate = jest.fn();
 
 jest.mock('@/features/suggestions/hooks/useSuggestionsQuery', () => {
   const actual = jest.requireActual<typeof import('@/features/suggestions/hooks/useSuggestionsQuery')>(
@@ -74,7 +81,7 @@ jest.mock('@/features/suggestions/hooks/useSuggestionsQuery', () => {
       isPending: false,
       isError: false,
       error: null,
-      mutate: jest.fn(),
+      mutate: mockMutate,
       reset: jest.fn(),
     }),
   };
@@ -340,5 +347,54 @@ describe('SuggestionsScreen sign-in message', () => {
     await renderSuggestions();
 
     expect(screen.getByText(bg.suggestions.signIn)).toBeTruthy();
+  });
+});
+
+describe('SuggestionsScreen floating generate button', () => {
+  beforeEach(() => {
+    mockGenerateData = aiRecipe;
+    mockBusy = false;
+    mockMutate.mockReset();
+    useOnboardingStore.setState({ allergens: [], preferencesLoadFailed: false, spiceRack: [] });
+    usePantryStore.setState({ items: [{ id: 'beans', name: 'Beans' }] });
+  });
+
+  test('is there before anything was generated', async () => {
+    mockGenerateData = undefined;
+    await renderSuggestions();
+
+    expect(screen.getByText(bg.suggestions.generate)).toBeTruthy();
+  });
+
+  test('is hidden while a generated recipe is shown', async () => {
+    await renderSuggestions();
+
+    expect(screen.getByText(bg.suggestions.startCooking)).toBeTruthy();
+    expect(screen.queryByText(bg.suggestions.generate)).toBeNull();
+  });
+
+  test('stays to show progress while another recipe is generating', async () => {
+    mockBusy = true;
+    await renderSuggestions();
+
+    expect(screen.getByText(bg.suggestions.generate)).toBeTruthy();
+  });
+
+  test('scrolls to a newly generated recipe once, not on later layouts', async () => {
+    const scrollTo = jest.spyOn(ScrollView.prototype, 'scrollTo').mockImplementation(() => undefined);
+    mockMutate.mockImplementation((_input, options) => options.onSuccess(aiRecipe));
+    await renderSuggestions();
+    const layout = { nativeEvent: { layout: { x: 0, y: 600, width: 390, height: 500 } } };
+
+    await fireEvent(screen.getByTestId('generated-recipe'), 'layout', layout);
+    expect(scrollTo).not.toHaveBeenCalled();
+
+    await press(screen.getByText(bg.suggestions.regenerate));
+    await fireEvent(screen.getByTestId('generated-recipe'), 'layout', layout);
+    await fireEvent(screen.getByTestId('generated-recipe'), 'layout', layout);
+
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    expect(scrollTo.mock.calls[0][0]).toEqual(expect.objectContaining({ animated: false }));
+    scrollTo.mockRestore();
   });
 });
