@@ -10,6 +10,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FullWindowOverlay } from 'react-native-screens';
 
 import { bg } from '@/shared/i18n/strings';
 import { cardShadow } from '@/shared/theme/shadows';
@@ -207,15 +208,7 @@ export function AppDialogHost() {
     borderColor: palette.border,
   };
 
-  return (
-    <Modal
-      visible={mounted != null}
-      transparent
-      animationType="none"
-      statusBarTranslucent
-      onRequestClose={onBackdrop}
-    >
-      {mounted ? (
+  const content = mounted ? (
         <View style={styles.fill}>
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, fadeStyle]}>
             {hasNativeBlurView ? (
@@ -268,7 +261,26 @@ export function AppDialogHost() {
             </View>
           )}
         </View>
-      ) : null}
+      ) : null;
+
+  // iOS: a native-stack modal (cook mode, receipt scan, paywall) already presents a
+  // view controller, so a Modal opened from the root stays hidden under it. The
+  // overlay lives in its own window above every screen.
+  if (Platform.OS === 'ios') {
+    return content ? (
+      <FullWindowOverlay unstable_accessibilityContainerViewIsModal>{content}</FullWindowOverlay>
+    ) : null;
+  }
+
+  return (
+    <Modal
+      visible={mounted != null}
+      transparent
+      animationType="none"
+      statusBarTranslucent
+      onRequestClose={onBackdrop}
+    >
+      {content}
     </Modal>
   );
 }
