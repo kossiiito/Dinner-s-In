@@ -1,6 +1,6 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, ScrollViewInstance, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import type { FamilyStackParamList } from '@/app/navigation/types';
@@ -66,6 +66,8 @@ export function FamilyScreen({ navigation }: Props) {
   const [form, setForm] = useState<HouseholdProfileFormState>(emptyHouseholdProfileForm);
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const joinFocused = useRef(false);
 
   useEffect(() => {
     void getBillingService().getPlanTier().then((tier) => setIsPremium(tier === 'premium')).finally(() => setCheckingPlan(false));
@@ -190,9 +192,16 @@ export function FamilyScreen({ navigation }: Props) {
   const shareError = share.activeShareError ?? share.summaryError;
 
   return (
-    <Screen keyboard padded edges={['left', 'right']}>
+    <Screen keyboard padded edges={['left', 'right']} statusBarBackground>
       <ScrollView
+        ref={scrollRef}
         style={styles.scroll}
+        // Android only scrolls a focused input flush with the keyboard. The join
+        // row is last, so scroll to the end once the keyboard shrinks the view.
+        // The delay lets the native focus scroll finish first, or it wins.
+        onLayout={() => {
+          if (joinFocused.current) setTimeout(() => scrollRef.current?.scrollToEnd(), 100);
+        }}
         contentContainerStyle={[styles.content, { paddingTop: topInset, paddingBottom: tabInset }]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -298,6 +307,8 @@ export function FamilyScreen({ navigation }: Props) {
                   autoCapitalize="characters"
                   autoCorrect={false}
                   maxLength={8}
+                  onFocus={() => { joinFocused.current = true; }}
+                  onBlur={() => { joinFocused.current = false; }}
                 />
               </View>
               <PrimaryButton
