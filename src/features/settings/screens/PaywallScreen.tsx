@@ -12,7 +12,11 @@ import { StyleSheet, View } from 'react-native';
 
 import type { RootStackParamList } from '@/app/navigation/types';
 
+import { showBillingIdentityDialog } from '@/features/settings/showBillingIdentityDialog';
+
 import { getBillingService } from '@/services/billing';
+
+import { BillingIdentityError } from '@/services/billing/types';
 
 import { PLAN_LIMITS } from '@/shared/constants/planLimits';
 
@@ -170,7 +174,11 @@ export function PaywallScreen(_props: Props) {
 
     } catch (e) {
 
-      setError(e instanceof Error ? e.message : bg.common.error);
+      if (e instanceof BillingIdentityError) {
+        showBillingIdentityDialog(() => void run(action));
+      } else {
+        setError(e instanceof Error ? e.message : bg.common.error);
+      }
 
     } finally {
 

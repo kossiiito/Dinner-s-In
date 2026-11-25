@@ -31,6 +31,7 @@ export const purchasesMock = {
   configure: jest.fn(async () => undefined),
   setLogLevel: jest.fn(async () => undefined),
   logIn: jest.fn(async () => ({ customerInfo: customerInfoWithTier('free') })),
+  getAppUserID: jest.fn(async () => 'user-1'),
   logOut: jest.fn(async (): Promise<CustomerInfoStub> => customerInfoWithTier('free')),
   getCustomerInfo: jest.fn(async () => customerInfoWithTier('free')),
   getOfferings: jest.fn(
@@ -55,6 +56,8 @@ export function resetPurchasesMock(): void {
   purchasesMock.logIn.mockResolvedValue({ customerInfo: customerInfoWithTier('free') });
   purchasesMock.logOut.mockReset();
   purchasesMock.logOut.mockResolvedValue(customerInfoWithTier('free'));
+  purchasesMock.getAppUserID.mockReset();
+  purchasesMock.getAppUserID.mockResolvedValue('user-1');
   purchasesMock.getCustomerInfo.mockReset();
   purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('free'));
   purchasesMock.getOfferings.mockReset();

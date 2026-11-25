@@ -1,9 +1,15 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 
 import { PaywallScreen } from '@/features/settings/screens/PaywallScreen';
 import { RevenueCatBillingAdapter } from '@/services/billing/RevenueCatBillingAdapter';
+import { BillingIdentityError } from '@/services/billing/types';
 import { bg } from '@/shared/i18n/strings';
+import {
+  completeDialogAction,
+  getDialogSnapshot,
+  resetDialogStateForTests,
+} from '@/shared/ui/dialog/showAppDialog';
 import { customerInfoWithTier, purchasesMock } from '@/test/mocks/purchases';
 import { renderWithTheme } from '@/test/renderWithTheme';
 
@@ -85,5 +91,34 @@ describe('PaywallScreen RevenueCat identity', () => {
     expect(purchasesMock.configure).toHaveBeenCalledTimes(1);
     expect(await billing.getPlanTier()).toBe('premium');
     expect(screen.getByText(`⭐ ${bg.paywall.premiumActive}`)).toBeTruthy();
+  });
+});
+
+describe('PaywallScreen purchase refusal', () => {
+  beforeEach(() => {
+    resetDialogStateForTests();
+    mockBilling.getPlanTier.mockReset().mockResolvedValue('free');
+    mockBilling.getSubscriptionPrices.mockReset().mockResolvedValue(storePrices);
+    mockBilling.purchasePackage.mockReset().mockResolvedValue(undefined);
+  });
+
+  test('explains an unconfirmed account and retries from the dialog', async () => {
+    mockBilling.purchasePackage.mockRejectedValueOnce(new BillingIdentityError());
+    await renderWithTheme(<PaywallScreen {...props} />);
+
+    await fireEvent.press(await screen.findByText(bg.paywall.subscribeMonthly));
+    await waitFor(() =>
+      expect(getDialogSnapshot().current?.title).toBe(bg.paywall.accountNotConfirmedTitle),
+    );
+    expect(getDialogSnapshot().current?.message).toBe(bg.paywall.accountNotConfirmed);
+    expect(screen.queryByText(new BillingIdentityError().message)).toBeNull();
+
+    const retry = getDialogSnapshot().current?.actions.find((a) => a.label === bg.common.retry);
+    await act(async () => {
+      completeDialogAction(retry?.onPress);
+    });
+
+    expect(mockBilling.purchasePackage).toHaveBeenCalledTimes(2);
+    expect(mockBilling.purchasePackage).toHaveBeenLastCalledWith('monthly');
   });
 });

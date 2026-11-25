@@ -9,7 +9,7 @@ import {
   type SubscriptionDisplayPrices,
 } from '@/shared/billing/displayPricing';
 
-import type { BillingPort, PlanTier } from './types';
+import { BillingIdentityError, type BillingPort, type PlanTier } from './types';
 
 const PREMIUM_ENTITLEMENT = 'premium';
 
@@ -33,6 +33,8 @@ export class RevenueCatBillingAdapter implements BillingPort {
   private cachedTier: PlanTier = 'free';
   /** Paywall and premium features sit behind sign-in, so signed out is always free. */
   private signedIn = false;
+  /** Who auth says is signed in, whether or not the SDK has caught up. */
+  private userId: string | undefined;
   private offerings: PurchasesOfferings | null = null;
   private tierListeners = new Set<() => void>();
   private customerInfoListenerRegistered = false;
@@ -47,6 +49,7 @@ export class RevenueCatBillingAdapter implements BillingPort {
   }
 
   async configure(userId?: string): Promise<void> {
+    this.userId = userId;
     // Expo Go: avoid loading react-native-purchases (Browser Mode + Network spam).
     if (isExpoGo()) {
       if (!this.skippedExpoGo) {
@@ -158,13 +161,15 @@ export class RevenueCatBillingAdapter implements BillingPort {
   }
 
   async purchasePackage(packageId: 'monthly' | 'yearly'): Promise<void> {
-    if (isExpoGo() || !this.configured) {
+    if (isExpoGo()) {
       throw new Error(
         'In-app purchases require a development build (not Expo Go). Run: npx expo run:android',
       );
     }
 
     const offerings = await this.getOfferings();
+    // After the offerings await: the account can change while they load.
+    const Purchases = await this.requireOwnIdentity();
     const current = offerings?.current;
     if (!current) throw new Error('No subscription offerings available');
 
@@ -175,11 +180,6 @@ export class RevenueCatBillingAdapter implements BillingPort {
 
     if (!pkg) throw new Error(`No ${packageId} package configured in RevenueCat`);
 
-    const Purchases = await getPurchases();
-    if (!Purchases) {
-      throw new Error('Billing SDK unavailable');
-    }
-
     const { customerInfo } = await Purchases.purchasePackage(pkg);
     this.applyCustomerInfo(customerInfo);
   }
@@ -189,15 +189,12 @@ export class RevenueCatBillingAdapter implements BillingPort {
   }
 
   async restorePurchases(): Promise<void> {
-    if (isExpoGo() || !this.configured) {
+    if (isExpoGo()) {
       throw new Error(
         'Restore purchases requires a development build (not Expo Go). Run: npx expo run:android',
       );
     }
-    const Purchases = await getPurchases();
-    if (!Purchases) {
-      throw new Error('Billing SDK unavailable');
-    }
+    const Purchases = await this.requireOwnIdentity();
     const info = await Purchases.restorePurchases();
     this.applyCustomerInfo(info);
   }
@@ -205,6 +202,25 @@ export class RevenueCatBillingAdapter implements BillingPort {
   async getPlanTier(): Promise<PlanTier> {
     if (this.configured) await this.refreshTier();
     return this.cachedTier;
+  }
+
+  /**
+   * Money must only move while the SDK is on the signed-in user; otherwise it
+   * lands on an anonymous or the previous account. A refusal retries the login,
+   * so the user's next attempt can succeed.
+   */
+  private async requireOwnIdentity(): Promise<PurchasesModule['default']> {
+    const Purchases = await getPurchases();
+    if (!Purchases) {
+      throw new Error('Billing SDK unavailable');
+    }
+    if (this.configured) {
+      const appUserId = await Purchases.getAppUserID();
+      // Read after the await, so a switch made meanwhile is seen.
+      if (this.signedIn && appUserId === this.userId) return Purchases;
+    }
+    if (this.userId) await this.configure(this.userId);
+    throw new BillingIdentityError();
   }
 
   private applyCustomerInfo(info: CustomerInfo): void {

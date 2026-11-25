@@ -16,6 +16,7 @@ import { usePreferencesSync } from '@/features/preferences/hooks/usePreferencesS
 import type { MealPreferences } from '@/features/preferences/mealPreferences';
 import { DeleteAccountModal } from '@/features/settings/components/DeleteAccountModal';
 import { useDeleteAccount } from '@/features/settings/hooks/useDeleteAccount';
+import { useRestorePurchases } from '@/features/settings/hooks/useRestorePurchases';
 import { getBillingService } from '@/services/billing';
 import {
   isAdsPrivacyOptionsRequired,
@@ -165,7 +166,7 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
   const [preferencesMessage, setPreferencesMessage] = useState<string | null>(null);
   const { requestPasswordReset } = useAuthActions();
   const [planTier, setPlanTier] = useState('free');
-  const [restoring, setRestoring] = useState(false);
+  const { restoring, restore } = useRestorePurchases(setPlanTier);
 
   const [resetBusy, setResetBusy] = useState(false);
   const [resetMessage, setResetMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -266,15 +267,6 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
         }
       })
       .catch(() => undefined);
-  };
-
-  const handleRestore = () => {
-    setRestoring(true);
-    void getBillingService()
-      .restorePurchases()
-      .then(() => getBillingService().getPlanTier())
-      .then(setPlanTier)
-      .finally(() => setRestoring(false));
   };
 
   const handleResetPassword = () => {
@@ -485,7 +477,8 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
         <PrimaryButton
           title={restoring ? bg.paywall.restoring : bg.settings.restore}
           variant="secondary"
-          onPress={handleRestore}
+          onPress={() => void restore()}
+          disabled={restoring}
           style={{ marginTop: spacing.md }}
         />
       </View>

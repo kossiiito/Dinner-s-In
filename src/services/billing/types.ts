@@ -6,6 +6,17 @@ export type Entitlement = 'ai_generations' | 'recipe_unlocks' | 'planner_weeks' 
 
 export type SubscriptionStatus = 'active' | 'grace' | 'expired' | 'unknown';
 
+/**
+ * Purchase and restore refuse with this when the store SDK is not confirmed to be
+ * on the signed-in user. Nothing reached the store, so retrying is safe.
+ */
+export class BillingIdentityError extends Error {
+  constructor() {
+    super('Billing account is not confirmed for the signed-in user');
+    this.name = 'BillingIdentityError';
+  }
+}
+
 export interface BillingPort {
   /** Initialize SDK (RevenueCat, etc.). Safe to call multiple times. */
   configure: (userId?: string) => Promise<void>;

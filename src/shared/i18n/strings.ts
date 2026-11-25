@@ -385,6 +385,9 @@ export const bg = {
     socialProof: 'Thousands of households cook smarter every day.',
     popular: 'Popular',
     premiumActive: 'Premium active',
+    accountNotConfirmedTitle: 'Account not confirmed',
+    accountNotConfirmed:
+      "We couldn't confirm your account with the store, so nothing was changed. Check your connection and try again.",
   },
   settings: {
     savePreferences: 'Save preferences',

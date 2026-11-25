@@ -242,4 +242,107 @@ describe('RevenueCatBillingAdapter', () => {
       expect(await adapter.getPlanTier()).toBe('free');
     });
   });
+
+  describe('purchase and restore identity', () => {
+    const actions = [
+      ['purchase', (adapter: RevenueCatBillingAdapter) => adapter.purchasePackage('monthly')],
+      ['restore', (adapter: RevenueCatBillingAdapter) => adapter.restorePurchases()],
+    ] as const;
+    const refusal = { name: 'BillingIdentityError' };
+    const offline = () => Object.assign(new Error('offline'), { code: '10' });
+
+    beforeEach(() => {
+      purchasesMock.getOfferings.mockResolvedValue(monthlyOfferings());
+    });
+
+    function expectStoreUntouched() {
+      expect(purchasesMock.purchasePackage).not.toHaveBeenCalled();
+      expect(purchasesMock.restorePurchases).not.toHaveBeenCalled();
+    }
+
+    describe.each(actions)('%s', (_name, act) => {
+      test('goes through when the SDK is on the signed-in user', async () => {
+        const adapter = new RevenueCatBillingAdapter();
+        await adapter.configure('user-1');
+
+        await act(adapter);
+
+        expect(
+          purchasesMock.purchasePackage.mock.calls.length +
+            purchasesMock.restorePurchases.mock.calls.length,
+        ).toBe(1);
+      });
+
+      test('refuses when the account switch failed and the SDK kept the previous user', async () => {
+        const adapter = new RevenueCatBillingAdapter();
+        await adapter.configure('user-1');
+        purchasesMock.logOut.mockRejectedValue(offline());
+        await adapter.configure(undefined);
+        purchasesMock.logIn.mockRejectedValue(offline());
+        await adapter.configure('user-2');
+
+        await expect(act(adapter)).rejects.toMatchObject(refusal);
+        expectStoreUntouched();
+      });
+
+      test('refuses when the last logIn failed even if the id still matches', async () => {
+        const adapter = new RevenueCatBillingAdapter();
+        await adapter.configure('user-1');
+        purchasesMock.logIn.mockRejectedValue(offline());
+        await adapter.configure('user-1');
+
+        await expect(act(adapter)).rejects.toMatchObject(refusal);
+        expectStoreUntouched();
+      });
+
+      test('refuses while logIn for the new user is still pending', async () => {
+        const adapter = new RevenueCatBillingAdapter();
+        await adapter.configure('user-1');
+        purchasesMock.logIn.mockImplementationOnce(() => new Promise(() => undefined));
+        void adapter.configure('user-2');
+
+        await expect(act(adapter)).rejects.toMatchObject(refusal);
+        expectStoreUntouched();
+      });
+
+      test('refuses when the SDK reports another app user', async () => {
+        const adapter = new RevenueCatBillingAdapter();
+        await adapter.configure('user-1');
+        purchasesMock.getAppUserID.mockResolvedValue('$RCAnonymousID:abc');
+
+        await expect(act(adapter)).rejects.toMatchObject(refusal);
+        expectStoreUntouched();
+      });
+
+      test('refuses when configure failed', async () => {
+        purchasesMock.configure.mockRejectedValue(offline());
+        const adapter = new RevenueCatBillingAdapter();
+        await adapter.configure('user-1');
+
+        await expect(act(adapter)).rejects.toMatchObject(refusal);
+        expectStoreUntouched();
+      });
+
+      test('refuses when signed out', async () => {
+        const adapter = new RevenueCatBillingAdapter();
+        await adapter.configure(undefined);
+
+        await expect(act(adapter)).rejects.toMatchObject(refusal);
+        expectStoreUntouched();
+      });
+
+      test('succeeds on the next attempt once logIn recovers', async () => {
+        const adapter = new RevenueCatBillingAdapter();
+        await adapter.configure('user-1');
+        purchasesMock.getAppUserID.mockResolvedValue('user-2');
+        purchasesMock.logIn.mockRejectedValueOnce(offline());
+        await adapter.configure('user-2');
+
+        // The refusal retries logIn, so the user's own retry can go through.
+        await expect(act(adapter)).rejects.toMatchObject(refusal);
+        await expect(act(adapter)).resolves.toBeUndefined();
+        expect(purchasesMock.logIn).toHaveBeenLastCalledWith('user-2');
+      });
+    });
+  });
 });
