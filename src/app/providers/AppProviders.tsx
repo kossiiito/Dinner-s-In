@@ -11,6 +11,7 @@ import { ThemeProvider } from '@/shared/theme/ThemeProvider';
 import { AppDialogHost } from '@/shared/ui/dialog/AppDialogHost';
 
 import { RootNavigator } from '../navigation/RootNavigator';
+import { AnalyticsBootstrap } from './AnalyticsBootstrap';
 import { BillingBootstrap } from './BillingBootstrap';
 
 function AdsBootstrap() {
@@ -45,6 +46,7 @@ export function AppProviders() {
         <SafeAreaProvider>
           <StatusBar style="auto" />
           <BillingBootstrap />
+          <AnalyticsBootstrap />
           <AdsBootstrap />
           <AuthQueryCacheBootstrap client={client} />
           <PreferencesSyncBootstrap />
