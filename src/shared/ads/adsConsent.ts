@@ -3,6 +3,7 @@ import type {
   AdsConsentInfoOptions,
   RequestOptions,
 } from 'react-native-google-mobile-ads';
+import { Platform } from 'react-native';
 
 import { env } from '@/shared/api/env';
 import { isExpoGo } from '@/shared/platform/expoRuntime';
@@ -23,9 +24,19 @@ export type AdsRuntime = {
   consent: AdsConsentDecision;
 };
 
-/** Used when the UMP SDK itself cannot be reached — ads stay servable, but never personalized. */
+/**
+ * Audience settings for every ad request. Flip these once the store audience is
+ * declared (Play "Target audience and content", App Store age rating).
+ */
+const AD_AUDIENCE = {
+  maxAdContentRating: 'PG',
+  tagForChildDirectedTreatment: false,
+  tagForUnderAgeOfConsent: false,
+} as const;
+
+/** Used when no UMP state can be read: without it no ad may be requested. */
 const UNAVAILABLE_CONSENT: AdsConsentDecision = {
-  canRequestAds: true,
+  canRequestAds: false,
   personalized: false,
   privacyOptionsRequired: false,
 };
@@ -70,7 +81,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * Run once without IDs and copy the hashed ID the native SDK logs.
  */
 function buildInfoOptions(ads: AdsModule): AdsConsentInfoOptions {
-  if (!__DEV__) return {};
+  const { tagForUnderAgeOfConsent } = AD_AUDIENCE;
+  if (!__DEV__) return { tagForUnderAgeOfConsent };
 
   const { AdsConsentDebugGeography } = ads;
   const geographies: Record<string, AdsConsentInfoOptions['debugGeography']> = {
@@ -81,6 +93,7 @@ function buildInfoOptions(ads: AdsModule): AdsConsentInfoOptions {
   };
 
   const options: AdsConsentInfoOptions = {
+    tagForUnderAgeOfConsent,
     debugGeography: geographies[env.admobDebugGeography] ?? AdsConsentDebugGeography.EEA,
   };
   if (env.admobTestDeviceIds.length > 0) {
@@ -149,7 +162,7 @@ async function readLastKnownConsent(ads: AdsModule): Promise<AdsConsentDecision>
       privacyOptionsRequired: isPrivacyOptionsRequired(ads, info),
     };
   } catch (error) {
-    warn('getConsentInfo failed, using non-personalized fallback', error);
+    warn('getConsentInfo failed, not requesting ads', error);
     return UNAVAILABLE_CONSENT;
   }
 }
@@ -177,9 +190,14 @@ async function loadRuntime(): Promise<AdsRuntime | null> {
   if (!consent.canRequestAds) return null;
 
   try {
-    await ads.default().initialize();
+    const mobileAds = ads.default();
+    await mobileAds.setRequestConfiguration({
+      ...AD_AUDIENCE,
+      maxAdContentRating: ads.MaxAdContentRating[AD_AUDIENCE.maxAdContentRating],
+    });
+    await mobileAds.initialize();
   } catch (error) {
-    warn('Mobile Ads SDK initialize failed', error);
+    warn('Mobile Ads SDK setup failed', error);
     return null;
   }
 
@@ -205,9 +223,13 @@ export function ensureAdsConsent(): Promise<AdsRuntime | null> {
   return runtimePromise;
 }
 
-/** Personalized ads for consenting users, non-personalized for everyone else. */
+/**
+ * Personalized ads for consenting Android users, non-personalized for everyone else.
+ * iOS stays non-personalized because the app does not ask for App Tracking
+ * Transparency permission; personalizing there needs that prompt first.
+ */
 export function adRequestOptions(consent: AdsConsentDecision): RequestOptions {
-  return { requestNonPersonalizedAdsOnly: !consent.personalized };
+  return { requestNonPersonalizedAdsOnly: Platform.OS === 'ios' || !consent.personalized };
 }
 
 /**

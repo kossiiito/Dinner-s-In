@@ -15,7 +15,6 @@
       "bundleIdentifier": "com.mealbuddy.app",
       "buildNumber": "1",
       "infoPlist": {
-        "NSUserTrackingUsageDescription": "Used to deliver relevant ads on the free plan.",
         "NSCameraUsageDescription": "Photograph store receipts to add items to your pantry.",
         "NSPhotoLibraryUsageDescription": "Upload a store receipt photo to add items to your pantry.",
         "ITSAppUsesNonExemptEncryption": false
