@@ -4,7 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 
 import { StyleSheet, View } from 'react-native';
 
@@ -33,6 +33,8 @@ import { AppText } from '@/shared/ui/AppText';
 import { Badge } from '@/shared/ui/Badge';
 
 import { Card } from '@/shared/ui/Card';
+
+import { ErrorBanner } from '@/shared/ui/ErrorBanner';
 
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 
@@ -127,25 +129,29 @@ export function PaywallScreen(_props: Props) {
 
   const [loading, setLoading] = useState(true);
 
+  const [loadError, setLoadError] = useState<unknown>(null);
+
   const [prices, setPrices] = useState<SubscriptionDisplayPrices>(getFallbackSubscriptionPrices());
 
 
 
-  useEffect(() => {
-
-    void (async () => {
-
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
       await billing.configure();
-
       setTier(await billing.getPlanTier());
-
       setPrices((await billing.getSubscriptionPrices()) ?? getFallbackSubscriptionPrices());
-
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e ?? bg.common.error);
+    } finally {
       setLoading(false);
-
-    })();
-
+    }
   }, [billing]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
 
 
@@ -221,16 +227,15 @@ export function PaywallScreen(_props: Props) {
 
 
 
-        {loading ? (
-
-          <Card>
-
-            <Skeleton height={20} />
-
-            <Skeleton height={16} style={{ marginTop: spacing.sm }} />
-
-          </Card>
-
+        {loadError ? (
+          <ErrorBanner error={loadError} onRetry={() => void load()} retrying={loading} />
+        ) : loading ? (
+          <View testID="paywall-loading">
+            <Card>
+              <Skeleton height={20} />
+              <Skeleton height={16} style={{ marginTop: spacing.sm }} />
+            </Card>
+          </View>
         ) : null}
 
         {error ? <AppText style={{ color: palette.danger }}>{error}</AppText> : null}
