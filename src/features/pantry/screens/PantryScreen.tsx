@@ -550,7 +550,7 @@ export function PantryScreen({ navigation }: Props) {
   );
 
   return (
-    <Screen padded edges={['left', 'right']}>
+    <Screen padded edges={['left', 'right']} statusBarBackground>
       <FlatList
         data={filteredItems}
         keyExtractor={(item) => item.id}
