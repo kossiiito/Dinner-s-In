@@ -214,6 +214,9 @@ function ShoppingListRow({
         <PantryItemIcon name={item.name} category={category} size={24} />
       </View>
       <AppText
+        // Android drops the line-through when only the color changes in place,
+        // so a theme switch remounts the label.
+        key={scheme}
         variant="label"
         style={{
           flex: 1,
