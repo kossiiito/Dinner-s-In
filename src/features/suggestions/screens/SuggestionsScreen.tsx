@@ -131,7 +131,7 @@ type PoolView =
 
 export function SuggestionsScreen({ navigation, route }: Props) {
   const { palette } = useAppTheme();
-  const { userId } = useAuthSession();
+  const { userId, isLoading: authLoading } = useAuthSession();
   const pantryItems = usePantryStore((s) => s.items);
   const dietTags = useOnboardingStore((s) => s.dietTags);
   const allergens = useOnboardingStore((s) => s.allergens);
@@ -612,7 +612,9 @@ export function SuggestionsScreen({ navigation, route }: Props) {
       : insets.bottom + spacing.sm;
 
   const blockMessage = !userId
-    ? bg.suggestions.signIn
+    ? authLoading
+      ? null
+      : bg.suggestions.signIn
     : userId && !isUseSoonMode && pantryItems.length === 0
       ? bg.suggestions.needIngredients
       : userId && isUseSoonMode && useSoonItems.length === 0

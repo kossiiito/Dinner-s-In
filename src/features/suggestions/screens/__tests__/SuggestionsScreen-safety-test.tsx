@@ -105,8 +105,10 @@ jest.mock('@/features/pantry/hooks/useStartCooking', () => ({
   useStartCooking: () => ({ startCooking: jest.fn(), isDeducting: false }),
 }));
 
+let mockAuth: { userId: string | undefined; isLoading: boolean } = { userId: 'user-1', isLoading: false };
+
 jest.mock('@/features/auth/hooks/useAuthSession', () => ({
-  useAuthSession: () => ({ userId: 'user-1', isLoading: false }),
+  useAuthSession: () => mockAuth,
 }));
 
 jest.mock('@/features/family/state/useHouseholdProfiles', () => ({
@@ -318,5 +320,25 @@ describe('SuggestionsScreen pool actions', () => {
     expect(screen.getByText(bg.suggestions.createCustomWithAi)).toBeTruthy();
     expect(screen.queryByText('Bean stew')).toBeNull();
     expect(screen.queryByText('Tomato eggs')).toBeNull();
+  });
+});
+
+describe('SuggestionsScreen sign-in message', () => {
+  afterEach(() => {
+    mockAuth = { userId: 'user-1', isLoading: false };
+  });
+
+  test('stays quiet while the session is still loading', async () => {
+    mockAuth = { userId: undefined, isLoading: true };
+    await renderSuggestions();
+
+    expect(screen.queryByText(bg.suggestions.signIn)).toBeNull();
+  });
+
+  test('asks to sign in once auth resolved to signed out', async () => {
+    mockAuth = { userId: undefined, isLoading: false };
+    await renderSuggestions();
+
+    expect(screen.getByText(bg.suggestions.signIn)).toBeTruthy();
   });
 });
