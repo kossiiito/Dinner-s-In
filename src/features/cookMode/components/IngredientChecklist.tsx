@@ -16,7 +16,7 @@ type Props = {
 };
 
 export function IngredientChecklist({ ingredients, checked, onToggle }: Props) {
-  const { palette } = useAppTheme();
+  const { palette, scheme } = useAppTheme();
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
@@ -54,7 +54,13 @@ export function IngredientChecklist({ ingredients, checked, onToggle }: Props) {
               size={24}
               color={isChecked ? palette.success : palette.textMuted}
             />
-            <AppText variant={isChecked ? 'muted' : 'body'} style={[styles.label, isChecked && styles.done]}>
+            <AppText
+              // Android drops the line-through when only the color changes in place,
+              // so a theme switch remounts the label.
+              key={scheme}
+              variant={isChecked ? 'muted' : 'body'}
+              style={[styles.label, isChecked && styles.done]}
+            >
               {line}
             </AppText>
           </Pressable>
