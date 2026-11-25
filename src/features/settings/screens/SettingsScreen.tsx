@@ -175,6 +175,8 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
   const [spiceRackOpen, setSpiceRackOpen] = useState(false);
   const { deleteAccount, isDeleting, error: deleteError, clearError } = useDeleteAccount();
 
+  const [contactFailed, setContactFailed] = useState(false);
+
   const [adPrivacyAvailable, setAdPrivacyAvailable] = useState(false);
   const [adPrivacyMessage, setAdPrivacyMessage] = useState<{
     type: 'success' | 'error';
@@ -211,6 +213,12 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
     }
     void isAdsPrivacyOptionsRequired().then(setAdPrivacyAvailable);
   }, [planTier]);
+
+  const handleContact = () => {
+    setContactFailed(false);
+    // Rejects on devices without a mail app, so the address is then shown to copy.
+    void Linking.openURL(`mailto:${env.supportEmail}`).catch(() => setContactFailed(true));
+  };
 
   const handleAdPrivacy = () => {
     setAdPrivacyMessage(null);
@@ -496,6 +504,13 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
               onPress: () => open(env.termsUrl),
               external: true,
             },
+            env.supportEmail
+              ? {
+                  title: bg.settings.contactUs,
+                  onPress: handleContact,
+                  external: true,
+                }
+              : null,
             adPrivacyAvailable
               ? {
                   title: bg.settings.adPrivacy,
@@ -505,6 +520,11 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
               : null,
           ]}
         />
+        {contactFailed ? (
+          <AppText selectable variant="caption" style={{ color: palette.danger }}>
+            {`${bg.settings.contactUsError} ${env.supportEmail}`}
+          </AppText>
+        ) : null}
         {adPrivacyMessage?.source === 'privacy' ? (
           <AppText
             variant="caption"

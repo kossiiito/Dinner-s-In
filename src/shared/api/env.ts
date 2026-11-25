@@ -27,6 +27,8 @@ export const env = {
   sentryEnableInDev: process.env.EXPO_PUBLIC_SENTRY_ENABLE_IN_DEV === 'true',
   privacyUrl: process.env.EXPO_PUBLIC_PRIVACY_URL ?? '',
   termsUrl: process.env.EXPO_PUBLIC_TERMS_URL ?? '',
+  /** Empty hides the "Contact us" row. */
+  supportEmail: (process.env.EXPO_PUBLIC_SUPPORT_EMAIL ?? '').trim(),
 };
 
 export function getRevenueCatApiKey(): string {

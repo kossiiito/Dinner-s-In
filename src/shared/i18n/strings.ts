@@ -409,6 +409,8 @@ export const bg = {
     legal: 'Legal & privacy',
     privacy: 'Privacy policy',
     terms: 'Terms of service',
+    contactUs: 'Contact us',
+    contactUsError: 'No email app could be opened. Write to us at',
     adPrivacy: 'Ad privacy options',
     adPrivacyHint: 'Change how Dinner\'s In uses your data for personalised ads.',
     adPrivacyError: 'The consent form is unavailable right now. Please try again later.',
