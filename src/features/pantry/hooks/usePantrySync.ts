@@ -16,6 +16,7 @@ import {
   type PantryItem,
   type PantryTombstone,
 } from '../state/pantryStore';
+import { runPantryRefresh } from '../utils/runPantryRefresh';
 
 const SUPABASE_ID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -480,6 +481,23 @@ export function usePantrySyncController() {
     await startPull(userId);
   }, [userId]);
 
+  /** User-driven pull-to-refresh and retry. Reports through `lastError` instead of throwing. */
+  const refresh = useCallback(async () => {
+    if (!userId || syncMutation.isPending) return;
+    const { pullReadyUserId, syncGeneration: generation } = usePantryStore.getState();
+    const hasPulled = pullReadyUserId === userId;
+    try {
+      await runPantryRefresh({ hasPulled, pull: pullRemote, sync: syncNow });
+    } catch (error: unknown) {
+      // A failed re-pull must not block the syncs that worked before it.
+      if (hasPulled && usePantryStore.getState().syncGeneration === generation) {
+        usePantryStore.setState({ pullReadyUserId: userId });
+        if (pullSession?.status === 'error') pullSession = null;
+      }
+      setLastError(formatSupabaseNetworkError(error));
+    }
+  }, [userId, syncMutation.isPending, pullRemote, syncNow]);
+
   const addItemAndSync = useCallback(
     async (item: Omit<PantryItem, 'id'>) => {
       addItem(item);
@@ -604,6 +622,7 @@ export function usePantrySyncController() {
     remote,
     syncNow,
     pullRemote,
+    refresh,
     addItemAndSync,
     updateItemAndSync,
     removeItemAndSync,
