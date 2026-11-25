@@ -18,6 +18,7 @@ import { getBillingService } from '@/services/billing';
 
 import { BillingIdentityError } from '@/services/billing/types';
 
+import { track } from '@/shared/analytics/analytics';
 import { PLAN_LIMITS } from '@/shared/constants/planLimits';
 
 import { getFallbackSubscriptionPrices, type SubscriptionDisplayPrices } from '@/shared/billing/displayPricing';
@@ -158,6 +159,10 @@ export function PaywallScreen(_props: Props) {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    track({ name: 'paywall_view', props: {} });
+  }, []);
+
 
 
   const run = async (action: 'monthly' | 'yearly') => {
@@ -166,13 +171,21 @@ export function PaywallScreen(_props: Props) {
 
     setError(null);
 
+    track({ name: 'subscribe_started', props: { plan: action } });
+    let purchased = false;
+
     try {
 
       await billing.purchasePackage(action);
+      purchased = true;
+      track({ name: 'subscribe_success', props: { plan: action } });
 
       setTier(await billing.getPlanTier());
 
     } catch (e) {
+
+      // Includes a cancelled store sheet and an identity refusal.
+      if (!purchased) track({ name: 'subscribe_failed', props: { plan: action } });
 
       if (e instanceof BillingIdentityError) {
         showBillingIdentityDialog(() => void run(action));

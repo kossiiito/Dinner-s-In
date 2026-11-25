@@ -35,6 +35,7 @@ import {
 } from '@/features/suggestions/hooks/useRecipeGenerationProgress';
 import { getBillingService } from '@/services/billing';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
+import { track } from '@/shared/analytics/analytics';
 import { bg } from '@/shared/i18n/strings';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { isQuotaExceededError } from '@/shared/utils/quotaErrors';
@@ -394,6 +395,8 @@ export function ReceiptScanScreen({ navigation }: Props) {
       }));
 
       const touchedIds = new Set(acceptReceiptItems(toAdd));
+      // The server caps counts at 500.
+      track({ name: 'pantry_item_added', props: { count: Math.min(toAdd.length, 500), via: 'receipt' } });
       const mergedItems = usePantryStore.getState().items.filter((item) => touchedIds.has(item.id));
       const touchedKeys = new Set(mergedItems.map((item) => pantryNameKey(item.name)));
 

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
+import { track } from '@/shared/analytics/analytics';
 import {
   formatSupabaseNetworkError,
   getSupabase,
@@ -187,13 +188,19 @@ export function useDinnerShare() {
 
   const createMutation = useMutation({
     mutationFn: async (): Promise<DinnerShareSummary> => fromEdgeSummary(await invokeDinnerShare({ action: 'create' })),
-    onSuccess: invalidateAll,
+    onSuccess: () => {
+      track({ name: 'dinner_share_created', props: {} });
+      invalidateAll();
+    },
   });
 
   const joinMutation = useMutation({
     mutationFn: async (inviteCode: string): Promise<DinnerShareSummary> =>
       fromEdgeSummary(await invokeDinnerShare({ action: 'join', invite_code: inviteCode })),
-    onSuccess: invalidateAll,
+    onSuccess: () => {
+      track({ name: 'dinner_share_joined', props: {} });
+      invalidateAll();
+    },
   });
 
   const leaveMutation = useMutation({

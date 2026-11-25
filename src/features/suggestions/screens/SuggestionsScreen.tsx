@@ -60,6 +60,7 @@ import { formatIngredientLine } from '@/features/suggestions/utils/formatIngredi
 import { canRequestRecipe } from '@/features/suggestions/utils/generationGate';
 import { assessPantryViability } from '@/features/suggestions/utils/pantryViability';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
+import { track } from '@/shared/analytics/analytics';
 import { NUTRITION_DISCLAIMER } from '@/shared/constants/legal';
 import { isImplicitlyAvailable, spiceLabelsForIds } from '@/shared/constants/spices';
 import { bg } from '@/shared/i18n/strings';
@@ -380,6 +381,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           setPoolView({ kind: 'idle' });
           setExpanded(true);
           scrollToNewRecipe.current = true;
+          track({ name: 'recipe_generated', props: { source: result.cached ? 'cache' : 'ai' } });
           useGettingStartedStore.getState().markRecipeGenerated();
           setGeneratedTitles((previous) =>
             [...previous, result.title.trim()]
@@ -453,6 +455,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           }
           setPoolView({ kind: 'recipe', recipe: result.recipe });
           setExpanded(false);
+          track({ name: 'recipe_generated', props: { source: 'pool' } });
         },
       },
     );

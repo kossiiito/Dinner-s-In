@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 
 import type { ReceiptScanPreview } from '@/features/receipt/types';
 import { classifyNonCookingBeverage } from '@/features/receipt/utils/nonCookingBeverages';
+import { track } from '@/shared/analytics/analytics';
 import {
   formatSupabaseNetworkError,
   getSupabase,
@@ -78,5 +79,7 @@ export function useReceiptScan() {
         throw new Error(formatSupabaseNetworkError(error));
       }
     },
+    onSuccess: () => track({ name: 'receipt_scanned', props: { success: true } }),
+    onError: () => track({ name: 'receipt_scanned', props: { success: false } }),
   });
 }

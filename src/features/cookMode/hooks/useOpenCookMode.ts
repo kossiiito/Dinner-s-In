@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import type { CookModeParams, CookModeRecipe } from '@/features/cookMode/types';
 import { isRecipeSafeForRestrictions } from '@/features/safety/allergenValidator';
 import { useActiveAllergenRestrictions } from '@/features/safety/useActiveAllergenRestrictions';
+import { track } from '@/shared/analytics/analytics';
 import { bg } from '@/shared/i18n/strings';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 
@@ -37,6 +38,7 @@ export function useOpenCookMode(navigation: Navigation) {
       };
       const params: CookModeParams = { recipe: snapshot, sessionId };
       navigation.dispatch(CommonActions.navigate({ name: 'CookMode', params }));
+      track({ name: 'cooking_started', props: {} });
     },
     [navigation, ready, restrictions],
   );

@@ -6,6 +6,7 @@ import {
   cancelPantryReminder,
   schedulePantryReminders,
 } from '@/features/receipt/utils/scheduleReminders';
+import { track } from '@/shared/analytics/analytics';
 import { formatSupabaseNetworkError, getSupabase } from '@/shared/api/supabase';
 import { bg } from '@/shared/i18n/strings';
 
@@ -501,6 +502,7 @@ export function usePantrySyncController() {
   const addItemAndSync = useCallback(
     async (item: Omit<PantryItem, 'id'>) => {
       addItem(item);
+      track({ name: 'pantry_item_added', props: { count: 1, via: 'manual' } });
       if (!userId) return;
       if (usePantryStore.getState().pullReadyUserId === userId) {
         await syncMutation.mutateAsync();

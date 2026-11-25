@@ -29,6 +29,7 @@ import { formatClock, remainingSeconds, runningCookTimers } from '@/features/coo
 import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
 import { isRecipeSafeForRestrictions } from '@/features/safety/allergenValidator';
 import { useActiveAllergenRestrictions } from '@/features/safety/useActiveAllergenRestrictions';
+import { track } from '@/shared/analytics/analytics';
 import { bg } from '@/shared/i18n/strings';
 import { radius, spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
@@ -119,6 +120,7 @@ export function CookModeScreen({ navigation, route }: Props) {
   const complete = useCallback(() => {
     stopAll();
     setFinished(true);
+    track({ name: 'cook_mode_completed', props: {} });
   }, [stopAll]);
 
   const finish = () => {
