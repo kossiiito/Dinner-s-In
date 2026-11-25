@@ -706,3 +706,19 @@ Deno.test('an exhausted quota returns the meal quota response and serves nothing
   assertEquals(store.rpcs.filter((call) => call.fn === 'record_pool_serve').length, 1);
   assertEquals(store.serves.length, 0);
 });
+
+Deno.test('a recipe the user reported is never matched for that user again', async () => {
+  clearIngredientCatalogCache();
+  const REPORTED = 'abababab-abab-4bab-8bab-abababababab';
+  const store = new Store();
+  store.interactions.push(
+    { user_id: USER, recipe_id: REPORTED, event: 'reported', created_at: '2025-01-01T00:00:00.000Z' },
+    { user_id: USER, recipe_id: SKIPPED, event: 'skipped', created_at: '2025-01-01T00:00:00.000Z' },
+  );
+  store.pool.push(recipe(RECIPE, 'Rice bowl'));
+  store.lines.push(line(RECIPE));
+  store.match.push({ id: RECIPE, status: 'verified', alpha: 4, beta: 2 });
+  await servePoolRecipe(store.client(), request());
+  const excluded = store.rpcs.find((call) => call.fn === 'match_pool_candidates')?.args.p_excluded_ids;
+  assertEquals(excluded, [REPORTED]);
+});

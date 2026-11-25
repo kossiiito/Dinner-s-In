@@ -535,8 +535,13 @@ async function excludedRecipeIds(
   const rows = await readPaged(client, 'user_recipe_interactions', 'recipe_id, event, created_at', (query) =>
     query.eq('user_id', userId).in('event', ['skipped', 'disliked']).gte('created_at', since),
   );
+  // A report hides the recipe for its reporter at once and for good; hiding it for
+  // everyone is record_recipe_interaction's threshold. Reports are capped at 10 a day.
+  const reported = await readPaged(client, 'user_recipe_interactions', 'recipe_id', (query) =>
+    query.eq('user_id', userId).eq('event', 'reported'),
+  );
   const ids = new Set(served);
-  for (const row of rows) {
+  for (const row of [...rows, ...reported]) {
     const id = text(asRecord(row).recipe_id);
     if (UUID.test(id)) ids.add(id.toLowerCase());
   }
