@@ -20,7 +20,7 @@ This repo has two surfaces. Keep their rules apart.
 
 ## Core app rules (`src/`, `supabase/`)
 
-- The stack is Expo SDK 57, React Native 0.86, React 19.2, and strict TypeScript.
+- The stack is Expo SDK 58, React Native 0.88.1, React 19.3, and strict TypeScript.
 - Navigation is React Navigation 7 in `src/app/navigation`. Never introduce Expo Router or a second navigation system.
 - Keep features in `src/features`, shared code in `src/shared`, and providers and navigation in `src/app`.
 - Read the relevant screen, hook, types, state, API, and navigation definitions before editing.

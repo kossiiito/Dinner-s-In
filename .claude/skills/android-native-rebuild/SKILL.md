@@ -8,7 +8,7 @@ description: Rebuilds and validates MealBuddy's Android development client after
 ## Preflight
 
 1. Identify the native dependency or configuration change.
-2. Verify the package version is compatible with Expo SDK 57.
+2. Verify the package version is compatible with Expo SDK 58.
 3. Run the relevant steps from `mealbuddy-verify`, including:
    - `npm run typecheck`
    - `npx expo config --type public`
