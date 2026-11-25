@@ -34,6 +34,8 @@ const ILLUSTRATION_BUCKET = 'recipe-illustrations';
 const MMR_LAMBDA = 0.3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PAGE_SIZE = 1000;
+const RECIPE_COLUMNS =
+  'id, status, is_private, title, servings, total_minutes, steps, nutrition_per_100g, image_path, core_family_slugs, allergen_groups';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const POOL_IMAGE = /^pool\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.jpg$/;
 const METRIC_UNITS = new Set<MetricUnit>(['g', 'ml', 'piece']);
@@ -117,8 +119,11 @@ interface StoredServe {
 
 interface RecipeRecord {
   id: string;
-  status: 'probation' | 'verified';
+  /** 'closed' is any status a fresh serve would not offer (suppressed, blocked, archived, ...). */
+  status: 'probation' | 'verified' | 'closed';
   isPrivate: boolean;
+  /** null when the stored value is not a string array, so callers fail closed. */
+  allergenGroups: string[] | null;
   title: string;
   servings: number | null;
   totalMinutes: number | null;
@@ -372,11 +377,17 @@ async function serveChecked(client: PoolServeClient, input: PoolServeInput): Pro
   return json(200, { status: 'pool_empty', sessionId: session.id, reason: 'no_safe_candidates' });
 }
 
+// A replay can come long after the first serve, and the user's or the household's
+// allergens may have changed since, so it passes the same gates as a fresh serve.
+// The recorded key cannot record a second serve, so a refusal ends as pool_empty,
+// which is what a fresh serve returns when every candidate fails.
 async function replayServe(client: PoolServeClient, input: PoolServeInput, serve: StoredServe): Promise<Response> {
   const recipe = await loadRecipe(client, serve.recipeId);
   if (!recipe) throw new Error('pool_serve_failed');
-  const lines = await loadLines(client, [serve.recipeId]);
   const deps = await mapperDeps(client);
+  const blocked = resolveBlockedAllergens(allergenTerms(input.preferences), deps);
+  if (!replayPassesGates(recipe, blocked, input.familyContext)) return refusedReplay(serve);
+  const lines = await loadLines(client, [serve.recipeId]);
   const mapped = mapPantryNames(input.pantryNames, deps);
   const families = new Set(uniqueFamilies(zipPantry(input.pantryNames, mapped, new Map())));
   const body = poolRecipeToBody({
@@ -401,7 +412,21 @@ async function replayServe(client: PoolServeClient, input: PoolServeInput, serve
     illustrationUrl: readIllustration(client, recipe.imagePath),
   });
   if (!body) throw new Error('pool_serve_failed');
+  if (findAllergenViolations(recipeAllergenTextFields(body), input.avoidanceTerms).length > 0) return refusedReplay(serve);
   return servedResponse(body, serve);
+}
+
+function replayPassesGates(recipe: RecipeRecord, blocked: readonly string[] | null, familyContext: boolean): boolean {
+  if (recipe.status === 'closed' || recipe.isPrivate) return false;
+  if (blocked == null || recipe.allergenGroups == null) return false;
+  if (recipe.allergenGroups.some((group) => blocked.includes(group))) return false;
+  // Same rule as the fresh path: probation recipes only reach users with no allergens and no family context.
+  if (recipe.status === 'probation' && (blocked.length > 0 || familyContext)) return false;
+  return true;
+}
+
+function refusedReplay(serve: StoredServe): Response {
+  return json(200, { status: 'pool_empty', sessionId: serve.sessionId, reason: 'no_safe_candidates' });
 }
 
 function servedResponse(body: PoolRecipeBody, serve: StoredServe): Response {
@@ -531,7 +556,7 @@ async function loadRecipes(client: PoolServeClient, ids: readonly string[]): Pro
   const rows = await readPaged(
     client,
     'recipe_pool',
-    'id, status, is_private, title, servings, total_minutes, steps, nutrition_per_100g, image_path, core_family_slugs',
+    RECIPE_COLUMNS,
     (query) => query.in('id', ids),
   );
   const recipes = new Map<string, RecipeRecord>();
@@ -546,7 +571,7 @@ async function loadRecipe(client: PoolServeClient, id: string): Promise<RecipeRe
   const row = await maybeRow(
     client
       .from('recipe_pool')
-      .select('id, status, is_private, title, servings, total_minutes, steps, nutrition_per_100g, image_path, core_family_slugs')
+      .select(RECIPE_COLUMNS)
       .eq('id', id),
   );
   if (row == null) return null;
@@ -768,26 +793,13 @@ function parseRecipe(row: Record<string, unknown>, allowClosed = false): RecipeR
   if (!UUID.test(id) || typeof row.is_private !== 'boolean' || typeof row.title !== 'string' || !Array.isArray(row.steps)) {
     return null;
   }
-  if (!allowClosed && status !== 'probation' && status !== 'verified') return null;
-  if (allowClosed && status !== 'probation' && status !== 'verified') {
-    return {
-      id,
-      status: 'verified',
-      isPrivate: row.is_private,
-      title: row.title,
-      servings: wholeOrNull(row.servings),
-      totalMinutes: wholeOrNull(row.total_minutes),
-      steps: row.steps,
-      nutrition: row.nutrition_per_100g ?? null,
-      imagePath: typeof row.image_path === 'string' ? row.image_path : null,
-      coreFamilySlugs: stringList(row.core_family_slugs),
-    };
-  }
-  if (status !== 'probation' && status !== 'verified') return null;
+  const open = status === 'probation' || status === 'verified';
+  if (!open && !allowClosed) return null;
   return {
     id,
-    status,
+    status: open ? status : 'closed',
     isPrivate: row.is_private,
+    allergenGroups: strictStringList(row.allergen_groups),
     title: row.title,
     servings: wholeOrNull(row.servings),
     totalMinutes: wholeOrNull(row.total_minutes),
@@ -796,6 +808,11 @@ function parseRecipe(row: Record<string, unknown>, allowClosed = false): RecipeR
     imagePath: typeof row.image_path === 'string' ? row.image_path : null,
     coreFamilySlugs: stringList(row.core_family_slugs),
   };
+}
+
+function strictStringList(value: unknown): string[] | null {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) return null;
+  return value;
 }
 
 function parseLine(row: Record<string, unknown>): IngredientLine | null {

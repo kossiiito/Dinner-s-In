@@ -225,6 +225,7 @@ function recipe(id: string, title: string, status: 'probation' | 'verified' = 'v
     nutrition_per_100g: null,
     image_path: id === RECIPE ? IMAGE : null,
     core_family_slugs: ['rice'],
+    allergen_groups: [],
   };
 }
 
@@ -539,4 +540,115 @@ Deno.test('skipped recipes and the current session are excluded', async () => {
   assertEquals(Array.isArray(excluded), true);
   assertEquals([...(excluded as string[])].sort(), [SERVED, SKIPPED].sort());
   assertEquals(store.sessions.length, 1);
+});
+
+function storedServe(store: Store, key = 'serve-key'): void {
+  store.serves.push({
+    user_id: USER,
+    idempotency_key: key,
+    recipe_id: RECIPE,
+    session_id: SESSION,
+    recipes_row_id: RECIPES_ROW,
+    was_exploration: false,
+  });
+}
+
+async function assertRefusedReplay(store: Store, partial: Record<string, unknown>): Promise<void> {
+  const response = await servePoolRecipe(store.client(), request(partial));
+  assertEquals(response.status, 200);
+  assertEquals(await response.json(), { status: 'pool_empty', sessionId: SESSION, reason: 'no_safe_candidates' });
+  assertEquals(store.rpcs.length, 0);
+  assertEquals(store.recipes.length, 0);
+}
+
+Deno.test('a replay is refused when the user has since added an allergen in the recipe', async () => {
+  clearIngredientCatalogCache();
+  const store = new Store();
+  storedServe(store);
+  store.pool.push({ ...recipe(RECIPE, 'Rice bowl'), allergen_groups: ['peanuts'] });
+  store.lines.push(line(RECIPE));
+  await assertRefusedReplay(store, {
+    preferences: { allergens: ['peanuts'] },
+    keywords: [],
+    avoidanceTerms: ['peanuts'],
+  });
+});
+
+Deno.test('a replay is refused for a household allergen from combined restrictions', async () => {
+  clearIngredientCatalogCache();
+  const store = new Store();
+  storedServe(store);
+  store.pool.push({ ...recipe(RECIPE, 'Rice bowl'), allergen_groups: ['peanuts'] });
+  store.lines.push(line(RECIPE));
+  await assertRefusedReplay(store, {
+    preferences: { allergens: [], combined_restrictions: { allergens: ['peanuts'] } },
+    keywords: [],
+    avoidanceTerms: [],
+  });
+});
+
+Deno.test('a replay is refused when the recipe text hits an avoidance term', async () => {
+  clearIngredientCatalogCache();
+  const store = new Store();
+  storedServe(store);
+  store.pool.push({ ...recipe(RECIPE, 'Peanut rice bowl'), allergen_groups: [] });
+  store.lines.push(line(RECIPE));
+  await assertRefusedReplay(store, { preferences: {}, keywords: [], avoidanceTerms: ['peanuts'] });
+});
+
+Deno.test('a replay is refused for unmapped allergen text, a closed or a private recipe', async () => {
+  clearIngredientCatalogCache();
+  const unmapped = new Store();
+  storedServe(unmapped);
+  unmapped.pool.push({ ...recipe(RECIPE, 'Rice bowl'), allergen_groups: [] });
+  unmapped.lines.push(line(RECIPE));
+  await assertRefusedReplay(unmapped, { preferences: { allergens: ['zzzznotfood'] }, keywords: [] });
+
+  for (const row of [
+    { ...recipe(RECIPE, 'Rice bowl'), status: 'suppressed', allergen_groups: [] },
+    { ...recipe(RECIPE, 'Rice bowl'), status: 'blocked', allergen_groups: [] },
+    { ...recipe(RECIPE, 'Rice bowl', 'verified', true), allergen_groups: [] },
+    { ...recipe(RECIPE, 'Rice bowl'), allergen_groups: null },
+  ]) {
+    const store = new Store();
+    storedServe(store);
+    store.pool.push(row);
+    store.lines.push(line(RECIPE));
+    await assertRefusedReplay(store, { preferences: {}, keywords: [] });
+  }
+});
+
+Deno.test('a raced replay of a recipe that now fails the check is refused', async () => {
+  clearIngredientCatalogCache();
+  const store = new Store();
+  store.pool.push(
+    { ...recipe(RECIPE, 'Rice bowl'), allergen_groups: [] },
+    { ...recipe(OTHER, 'Other bowl'), allergen_groups: ['peanuts'] },
+  );
+  store.lines.push(line(RECIPE), line(OTHER));
+  store.match.push({ id: RECIPE, status: 'verified', alpha: 4, beta: 2 });
+  store.replay = { recipe_id: OTHER, session_id: SESSION, recipes_row_id: RECIPES_ROW, was_exploration: false };
+  const response = await servePoolRecipe(store.client(), request({
+    idempotencyKey: 'race-key',
+    preferences: { allergens: ['peanuts'] },
+    keywords: [],
+    avoidanceTerms: ['peanuts'],
+  }));
+  const body = await response.json();
+  assertEquals(body.status, 'pool_empty');
+  assertEquals(body.reason, 'no_safe_candidates');
+});
+
+Deno.test('a replayed probation recipe is refused once the user has an allergen or family context', async () => {
+  clearIngredientCatalogCache();
+  for (const partial of [
+    { preferences: { allergens: ['peanuts'] }, keywords: [] },
+    { preferences: {}, keywords: [], familyContext: true },
+  ]) {
+    const store = new Store();
+    storedServe(store);
+    store.pool.push({ ...recipe(RECIPE, 'Rice bowl', 'probation'), allergen_groups: [] });
+    store.lines.push(line(RECIPE));
+    await assertRefusedReplay(store, partial);
+  }
 });
