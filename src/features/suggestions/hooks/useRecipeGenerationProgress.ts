@@ -32,7 +32,6 @@ export function useRecipeGenerationProgress(
   if (phase !== trackedPhase) {
     setTrackedPhase(phase);
     if (phase === 'pending') {
-      progress.value = 0;
       setStepIndex(0);
       setBusy(true);
       setRevealed(false);
@@ -40,12 +39,10 @@ export function useRecipeGenerationProgress(
       setBusy(true);
       setRevealed(false);
     } else if (phase === 'error') {
-      progress.value = 0;
       setBusy(false);
       setStepIndex(0);
       setRevealed(hadReveal.current);
     } else {
-      progress.value = 0;
       setBusy(false);
       setStepIndex(0);
       setRevealed(false);
@@ -64,6 +61,12 @@ export function useRecipeGenerationProgress(
       subscription.remove();
     };
   }, []);
+
+  // An effect, not the render block above: Reanimated forbids writing a shared
+  // value during render. 'success' keeps the value to animate from it.
+  useEffect(() => {
+    if (phase !== 'success') progress.value = 0;
+  }, [phase, progress]);
 
   useEffect(() => {
     if (phase !== 'pending') return;
