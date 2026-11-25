@@ -108,10 +108,6 @@ jest.mock('@/features/shopping/hooks/useShoppingList', () => ({
   readMutationError: (error: unknown) => (error instanceof Error ? error.message : 'error'),
 }));
 
-jest.mock('@/features/pantry/hooks/useStartCooking', () => ({
-  useStartCooking: () => ({ startCooking: jest.fn(), isDeducting: false }),
-}));
-
 let mockAuth: { userId: string | undefined; isLoading: boolean } = { userId: 'user-1', isLoading: false };
 
 jest.mock('@/features/auth/hooks/useAuthSession', () => ({
@@ -219,14 +215,14 @@ async function press(element: Parameters<typeof fireEvent.press>[0]) {
   });
 }
 
-function renderSuggestions(parentNavigate: jest.Mock = jest.fn()) {
+function renderSuggestions(parentNavigate: jest.Mock = jest.fn(), dispatch: jest.Mock = jest.fn()) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return renderWithTheme(
     <QueryClientProvider client={queryClient}>
       <SuggestionsScreen
-        navigation={{ navigate: jest.fn(), getParent: () => ({ navigate: parentNavigate }) } as never}
+        navigation={{ navigate: jest.fn(), dispatch, getParent: () => ({ navigate: parentNavigate }) } as never}
         route={{ key: 'Suggestions', name: 'Suggestions', params: undefined } as never}
       />
     </QueryClientProvider>,
@@ -384,7 +380,7 @@ describe('SuggestionsScreen floating generate button', () => {
   test('is hidden while a generated recipe is shown', async () => {
     await renderSuggestions();
 
-    expect(screen.getByText(bg.suggestions.startCooking)).toBeTruthy();
+    expect(screen.getByText(bg.cookMode.open)).toBeTruthy();
     expect(screen.queryByText(bg.suggestions.generate)).toBeNull();
   });
 
@@ -411,5 +407,26 @@ describe('SuggestionsScreen floating generate button', () => {
     expect(scrollTo).toHaveBeenCalledTimes(1);
     expect(scrollTo.mock.calls[0][0]).toEqual(expect.objectContaining({ animated: false }));
     scrollTo.mockRestore();
+  });
+});
+
+describe('SuggestionsScreen cooking entry', () => {
+  beforeEach(() => {
+    mockGenerateData = aiRecipe;
+    mockBusy = false;
+    useOnboardingStore.setState({ allergens: [], preferencesLoadFailed: false, spiceRack: [] });
+  });
+
+  test('offers cook mode and no Start cooking button', async () => {
+    const dispatch = jest.fn();
+    await renderSuggestions(jest.fn(), dispatch);
+
+    expect(screen.queryByText('Start cooking')).toBeNull();
+
+    await press(screen.getByText(bg.cookMode.open));
+
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ payload: expect.objectContaining({ name: 'CookMode' }) }),
+    );
   });
 });

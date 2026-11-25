@@ -17,7 +17,6 @@ import { useFavorites } from '@/features/favorites/hooks/useFavorites';
 import { PremiumCtaCard } from '@/features/home/components/PremiumCtaCard';
 import { usePantryStore } from '@/features/pantry/state/pantryStore';
 import { useOpenCookMode } from '@/features/cookMode/hooks/useOpenCookMode';
-import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
 import { getUseSoonItems } from '@/features/pantry/utils/useSoonItems';
 import { keywordsForDietTags, mergeMealPreferences } from '@/features/preferences/mergeMealPreferences';
 import {
@@ -168,7 +167,6 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   generateResetRef.current = generate.reset;
   poolResetRef.current = pool.reset;
   const { isFavorite, addFavorite, removeFavorite, isToggling } = useFavorites();
-  const { startCooking, isDeducting } = useStartCooking();
   const openCookMode = useOpenCookMode(navigation);
   const { userId: shoppingUserId, addManyItems, isAddingMany } = useShoppingList();
 
@@ -943,7 +941,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
             <PrimaryButton
               title={bg.cookMode.open}
               accessibilityHint={bg.cookMode.openHint}
-              variant="secondary"
+              variant="primary"
               iconName="restaurant-outline"
               disabled={recipeActionsBlocked}
               onPress={() => {
@@ -953,24 +951,6 @@ export function SuggestionsScreen({ navigation, route }: Props) {
                 }
                 openCookMode(generatedRecipe, sessionId);
               }}
-              style={{ marginTop: spacing.md }}
-            />
-            <PrimaryButton
-              title={bg.suggestions.startCooking}
-              variant="primary"
-              loading={isDeducting}
-              disabled={isDeducting || recipeActionsBlocked}
-              onPress={() =>
-                startCooking(generatedRecipe.ingredients, {
-                  id: generatedRecipe.id,
-                  title: generatedRecipe.title,
-                  servings: generatedRecipe.servings,
-                  nutrition_per_100g: generatedRecipe.nutrition_per_100g,
-                  steps: generatedRecipe.steps,
-                  poolRecipeId: generatedRecipe.poolRecipeId,
-                  sessionId,
-                })
-              }
               style={{ marginTop: spacing.md }}
             />
             {poolEnabled ? (

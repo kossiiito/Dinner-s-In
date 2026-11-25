@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useFamilySelectionStore } from '@/features/family/state/familySelectionStore';
 import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
 import { usePantryStore } from '@/features/pantry/state/pantryStore';
+import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { bg } from '@/shared/i18n/strings';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
@@ -14,6 +15,8 @@ jest.mock('expo-crypto', () => ({
 
 const mockUpdateItemAndSync = jest.fn();
 const mockRemoveItemAndSync = jest.fn();
+const mockAddFromFavorite = jest.fn();
+const mockNutrition = { userId: null as string | null };
 const mockHousehold = {
   profiles: [] as Array<{ id: string; allergies: string[] }>,
   isLoading: false,
@@ -32,7 +35,11 @@ jest.mock('@/features/pantry/hooks/usePantrySync', () => ({
 }));
 
 jest.mock('@/features/nutrition/hooks/useNutritionLogs', () => ({
-  useNutritionLogs: () => ({ addFromFavorite: jest.fn(), userId: null }),
+  useNutritionLogs: () => ({ addFromFavorite: mockAddFromFavorite, userId: mockNutrition.userId }),
+}));
+
+jest.mock('@/shared/ads/interstitialAds', () => ({
+  recordFreemiumAction: jest.fn(() => Promise.resolve()),
 }));
 
 jest.mock('@/features/auth/hooks/useAuthSession', () => ({
@@ -55,6 +62,9 @@ jest.mock('@/features/family/state/useDinnerShare', () => ({
 }));
 
 const showAppDialogMock = showAppDialog as jest.MockedFunction<typeof showAppDialog>;
+const recordFreemiumActionMock = recordFreemiumAction as jest.MockedFunction<
+  typeof recordFreemiumAction
+>;
 
 describe('useStartCooking allergen gate', () => {
   beforeEach(() => {
@@ -411,5 +421,143 @@ describe('useStartCooking completion (cook mode Done)', () => {
 
     await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
     expect(mockUpdateItemAndSync).toHaveBeenCalledTimes(1);
+  });
+});
+
+const NUTRITION = { calories: 150, protein_g: 6, carbs_g: 25, fat_g: 3 };
+
+function lastDialog() {
+  const options = showAppDialogMock.mock.calls.at(-1)?.[0];
+  if (!options) throw new Error('no dialog');
+  return options;
+}
+
+function pressAction(label: string): void {
+  const action = lastDialog().actions?.find((candidate) => candidate.label === label);
+  if (!action?.onPress) throw new Error(`missing action ${label}`);
+  action.onPress();
+}
+
+function nutritionLogCount(): number {
+  return recordFreemiumActionMock.mock.calls.filter(([action]) => action === 'nutrition_log').length;
+}
+
+describe('useStartCooking nutrition (portion only)', () => {
+  const recipe = {
+    id: 'recipe-1',
+    title: 'Tomato pasta',
+    steps: ['Boil the pasta.'],
+    nutrition_per_100g: NUTRITION,
+  };
+  const ingredients = [{ name: 'Pasta', amount: 50, unit: 'g' }];
+
+  beforeEach(() => {
+    mockUpdateItemAndSync.mockReset();
+    mockUpdateItemAndSync.mockResolvedValue(undefined);
+    mockRemoveItemAndSync.mockReset();
+    mockAddFromFavorite.mockReset();
+    mockAddFromFavorite.mockResolvedValue(undefined);
+    mockNutrition.userId = 'user-1';
+    recordFreemiumActionMock.mockClear();
+    showAppDialogMock.mockClear();
+    supabaseRpc.mockClear();
+    useOnboardingStore.setState({ allergens: [], preferencesLoadFailed: false });
+    useFamilySelectionStore.setState({ activeProfileIds: [], activeShareId: null });
+    usePantryStore.setState({
+      items: [{ id: 'pasta', name: 'Pasta', quantity: 200, unit: 'g' }],
+    });
+  });
+
+  afterAll(() => {
+    mockNutrition.userId = null;
+  });
+
+  async function cookToSuccess() {
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+    await act(async () => {
+      result.current.startCooking(ingredients, recipe);
+    });
+    await act(async () => {
+      confirmCooking();
+    });
+    await waitFor(() =>
+      expect(lastDialog().message).toBe(bg.suggestions.startCookingSuccess.replace('{count}', '1')),
+    );
+  }
+
+  test('finishing cooking logs no nutrition', async () => {
+    await cookToSuccess();
+
+    expect(mockAddFromFavorite).not.toHaveBeenCalled();
+    expect(nutritionLogCount()).toBe(0);
+    expect(recordFreemiumActionMock).toHaveBeenCalledWith('start_cooking');
+  });
+
+  test('a chosen portion logs exactly those grams and counts one nutrition log', async () => {
+    await cookToSuccess();
+
+    await act(async () => {
+      pressAction(bg.suggestions.logPortion);
+    });
+    expect(lastDialog().title).toBe(bg.suggestions.portionTitle);
+    await act(async () => {
+      pressAction(bg.suggestions.portionGrams.replace('{grams}', '200'));
+    });
+
+    await waitFor(() =>
+      expect(lastDialog().message).toBe(bg.suggestions.portionLogged.replace('{grams}', '200')),
+    );
+    expect(mockAddFromFavorite).toHaveBeenCalledTimes(1);
+    expect(mockAddFromFavorite).toHaveBeenCalledWith({
+      recipeId: 'recipe-1',
+      label: 'Tomato pasta',
+      grams: 200,
+      nutritionPer100g: NUTRITION,
+    });
+    expect(nutritionLogCount()).toBe(1);
+  });
+
+  test('a failed portion log shows an error and is not counted', async () => {
+    mockAddFromFavorite.mockRejectedValue(new Error('offline'));
+    await cookToSuccess();
+
+    await act(async () => {
+      pressAction(bg.suggestions.logPortion);
+    });
+    await act(async () => {
+      pressAction(bg.suggestions.portionGrams.replace('{grams}', '350'));
+    });
+
+    await waitFor(() => expect(lastDialog().title).toBe(bg.common.error));
+    expect(nutritionLogCount()).toBe(0);
+  });
+
+  test('offers no portion action when signed out', async () => {
+    mockNutrition.userId = null;
+    await cookToSuccess();
+
+    const labels = lastDialog().actions?.map((action) => action.label) ?? [];
+    expect(labels).not.toContain(bg.suggestions.logPortion);
+  });
+
+  test('confirm and result use the Done cooking copy', async () => {
+    const { result } = await renderHook(() => useStartCooking());
+    await act(async () => {});
+    await act(async () => {
+      result.current.startCooking(ingredients, recipe);
+    });
+
+    const confirm = lastDialog();
+    expect(confirm.title).toBe(bg.cookMode.finishTitle);
+    expect(confirm.message).toBe(bg.cookMode.finishConfirm);
+    const primary = confirm.actions?.find((action) => action.tone === 'primary');
+    expect(primary?.label).toBe(bg.cookMode.finishAction);
+
+    await act(async () => {
+      confirmCooking();
+    });
+    await waitFor(() => expect(lastDialog().title).toBe(bg.cookMode.done));
+    expect(mockAddFromFavorite).not.toHaveBeenCalled();
   });
 });

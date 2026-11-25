@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 
 import { useNutritionLogs } from '@/features/nutrition/hooks/useNutritionLogs';
+import { TYPICAL_PORTION_GRAMS } from '@/features/nutrition/utils/scaleFavoriteNutrition';
 import { usePantrySyncController } from '@/features/pantry/hooks/usePantrySync';
 import { usePantryStore } from '@/features/pantry/state/pantryStore';
 import {
@@ -10,14 +11,18 @@ import {
 import { planRecipeDeductions } from '@/features/pantry/utils/deductRecipeIngredients';
 import { isRecipeSafeForRestrictions } from '@/features/safety/allergenValidator';
 import { useActiveAllergenRestrictions } from '@/features/safety/useActiveAllergenRestrictions';
-import type { MealRecipe, RecipeIngredient } from '@/features/suggestions/hooks/useSuggestionsQuery';
+import type {
+  MealRecipe,
+  NutritionPer100g,
+  RecipeIngredient,
+} from '@/features/suggestions/hooks/useSuggestionsQuery';
 import { recordRecipeInteraction } from '@/features/suggestions/services/recipeEvents';
 import { recordFreemiumAction } from '@/shared/ads/interstitialAds';
 import { bg } from '@/shared/i18n/strings';
-import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
+import { type DialogAction, showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 
-/** Rough cooked-meal portion used to estimate macros from per-100g nutrition data. */
-const ESTIMATED_GRAMS_PER_SERVING = 350;
+// Cooking a dish is not eating all of it, so nothing is logged unless the user picks a portion.
+const PORTION_CHOICES_GRAMS = [200, TYPICAL_PORTION_GRAMS, 500] as const;
 
 export type CookRecipeContext = Pick<
   MealRecipe,
@@ -28,7 +33,7 @@ export type CookRecipeContext = Pick<
 
 export type StartCookingOptions = {
   /**
-   * Runs when the flow is over: a deduction landed and the meal was recorded, or nothing in the
+   * Runs when the flow is over: a deduction landed and the meal was recorded as cooked, or nothing in the
    * pantry matched. Not when every deduction failed, so the user can retry.
    */
   onFinished?: () => void;
@@ -42,35 +47,61 @@ export function useStartCooking() {
   // Dialogs queue, so a fast double tap can leave two confirms; only one may deduct at a time.
   const deductingRef = useRef(false);
 
-  const logMealNutrition = useCallback(
-    async (recipe: CookRecipeContext | undefined) => {
-      if (!nutritionUserId || !recipe?.nutrition_per_100g || !recipe.title) return false;
-      try {
-        await addFromFavorite({
-          recipeId: recipe.id,
-          label: recipe.title,
-          grams: ESTIMATED_GRAMS_PER_SERVING,
-          nutritionPer100g: recipe.nutrition_per_100g,
+  const logPortion = useCallback(
+    (recipe: CookRecipeContext, nutritionPer100g: NutritionPer100g, grams: number) => {
+      addFromFavorite({ recipeId: recipe.id, label: recipe.title, grams, nutritionPer100g })
+        .then(() => {
+          void recordFreemiumAction('nutrition_log');
+          showAppDialog({
+            title: bg.nutrition.title,
+            message: bg.suggestions.portionLogged.replace('{grams}', String(grams)),
+          });
+        })
+        .catch(() => {
+          showAppDialog({ title: bg.common.error });
         });
-        void recordFreemiumAction('nutrition_log');
-        return true;
-      } catch {
-        return false;
-      }
     },
-    [addFromFavorite, nutritionUserId],
+    [addFromFavorite],
+  );
+
+  /** "Log my portion" on the success dialog, only when a log is possible. */
+  const portionActions = useCallback(
+    (recipe: CookRecipeContext | undefined): DialogAction[] => {
+      const nutritionPer100g = recipe?.nutrition_per_100g;
+      if (!nutritionUserId || !recipe?.title || !nutritionPer100g) return [];
+      const askPortion = () =>
+        showAppDialog({
+          title: bg.suggestions.portionTitle,
+          message: bg.suggestions.portionBody,
+          actions: [
+            ...PORTION_CHOICES_GRAMS.map((grams): DialogAction => ({
+              label: bg.suggestions.portionGrams.replace('{grams}', String(grams)),
+              tone: 'neutral',
+              onPress: () => logPortion(recipe, nutritionPer100g, grams),
+            })),
+            { label: bg.common.cancel, tone: 'cancel' },
+          ],
+        });
+      return [
+        { label: bg.common.ok, tone: 'primary' },
+        { label: bg.suggestions.logPortion, tone: 'neutral', onPress: askPortion },
+      ];
+    },
+    [logPortion, nutritionUserId],
   );
 
   const applyDeductions = useCallback(
-    async (ingredients: RecipeIngredient[], recipe?: CookRecipeContext, onFinished?: () => void) => {
+    async (
+      ingredients: RecipeIngredient[],
+      recipe: CookRecipeContext | undefined,
+      options: StartCookingOptions,
+    ) => {
+      const { onFinished } = options;
       const pantryItems = usePantryStore.getState().items;
       const { actions, skipped } = planRecipeDeductions(pantryItems, ingredients);
 
       if (actions.length === 0) {
-        showAppDialog({
-          title: bg.suggestions.startCookingTitle,
-          message: bg.suggestions.startCookingNothing,
-        });
+        showAppDialog({ title: bg.cookMode.done, message: bg.suggestions.startCookingNothing });
         onFinished?.();
         return;
       }
@@ -81,9 +112,9 @@ export function useStartCooking() {
       });
       const summary = summarizeCooking({ applied, failed, skipped });
 
-      // Nothing was deducted: leave the meal unrecorded so a retry does not log it twice.
+      // Nothing was deducted: leave the meal unrecorded so a retry does not record it twice.
       if (!summary.cooked) {
-        showAppDialog({ title: bg.suggestions.startCookingTitle, message: summary.message });
+        showAppDialog({ title: bg.cookMode.done, message: summary.message });
         return;
       }
 
@@ -93,17 +124,15 @@ export function useStartCooking() {
         sessionId: recipe?.sessionId,
       });
 
-      const logged = await logMealNutrition(recipe);
-      const mealLoggedSuffix = logged ? `\n\n${bg.suggestions.mealLogged}` : '';
-
       showAppDialog({
-        title: bg.suggestions.startCookingTitle,
-        message: summary.message + mealLoggedSuffix,
+        title: bg.cookMode.done,
+        message: summary.message,
+        actions: portionActions(recipe),
       });
       void recordFreemiumAction('start_cooking');
       onFinished?.();
     },
-    [logMealNutrition, removeItemAndSync, updateItemAndSync],
+    [portionActions, removeItemAndSync, updateItemAndSync],
   );
 
   const startCooking = useCallback(
@@ -127,12 +156,12 @@ export function useStartCooking() {
       if (ingredients.length === 0) return;
 
       showAppDialog({
-        title: bg.suggestions.startCookingTitle,
-        message: bg.suggestions.startCookingConfirm,
+        title: bg.cookMode.finishTitle,
+        message: bg.cookMode.finishConfirm,
         actions: [
           { label: bg.pantry.cancel, tone: 'cancel' },
           {
-            label: bg.suggestions.startCooking,
+            label: bg.cookMode.finishAction,
             tone: 'primary',
             onPress: () => {
               if (deductingRef.current) return;
@@ -143,7 +172,7 @@ export function useStartCooking() {
                 event: 'started_cooking',
                 sessionId: recipe?.sessionId,
               });
-              void applyDeductions(ingredients, recipe, options?.onFinished).finally(() => {
+              void applyDeductions(ingredients, recipe, options ?? {}).finally(() => {
                 deductingRef.current = false;
                 setIsDeducting(false);
               });

@@ -7,7 +7,6 @@ import { Image, Pressable, StyleSheet, View } from 'react-native';
 import type { MoreStackParamList } from '@/app/navigation/types';
 import { useOpenCookMode } from '@/features/cookMode/hooks/useOpenCookMode';
 import { useFavorites } from '@/features/favorites/hooks/useFavorites';
-import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
 import { NutritionStats } from '@/features/suggestions/components/NutritionStats';
 import { RecipeIllustration } from '@/features/suggestions/components/RecipeIllustration';
 import { useIllustrationQuota } from '@/features/suggestions/hooks/useIllustrationQuota';
@@ -59,10 +58,8 @@ export function FavoritesScreen({ navigation }: Props) {
   const qc = useQueryClient();
   const { favorites, userId, isLoading, removeFavorite } = useFavorites();
   const pictureQuota = useIllustrationQuota(userId);
-  const { startCooking, isDeducting } = useStartCooking();
   const openCookMode = useOpenCookMode(navigation);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [cookingId, setCookingId] = useState<string | null>(null);
   const refreshIllustration = () => {
     if (userId) void qc.invalidateQueries({ queryKey: ['favorites', userId] });
   };
@@ -194,27 +191,9 @@ export function FavoritesScreen({ navigation }: Props) {
               title={bg.cookMode.open}
               accessibilityLabel={`${bg.cookMode.open}: ${recipe.title}`}
               accessibilityHint={bg.cookMode.openHint}
-              variant="secondary"
+              variant="primary"
               iconName="restaurant-outline"
               onPress={() => openCookMode(recipe)}
-              style={{ marginTop: spacing.md }}
-            />
-            <PrimaryButton
-              title={bg.suggestions.startCooking}
-              variant="primary"
-              loading={isDeducting && cookingId === recipe.favoriteId}
-              disabled={isDeducting}
-              onPress={() => {
-                setCookingId(recipe.favoriteId);
-                startCooking(recipe.ingredients, {
-                  id: recipe.id,
-                  title: recipe.title,
-                  servings: recipe.servings,
-                  nutrition_per_100g: recipe.nutrition_per_100g,
-                  steps: recipe.steps,
-                  poolRecipeId: recipe.poolRecipeId,
-                });
-              }}
               style={{ marginTop: spacing.md }}
             />
           </Card>

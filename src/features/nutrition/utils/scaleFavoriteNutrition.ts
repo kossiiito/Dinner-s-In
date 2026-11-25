@@ -1,6 +1,6 @@
 import type { NutritionPer100g } from '@/features/suggestions/hooks/useSuggestionsQuery';
 
-/** Same rough cooked portion used when Start cooking logs a meal. */
+/** Rough cooked portion offered as a quick pick when logging a meal. */
 export const TYPICAL_PORTION_GRAMS = 350;
 
 export type ScaledFavoriteNutrition = {

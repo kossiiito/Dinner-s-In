@@ -13,7 +13,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { RootStackParamList } from '@/app/navigation/types';
 import { CookStepPage } from '@/features/cookMode/components/CookStepPage';
@@ -49,6 +49,19 @@ export function CookModeScreen({ navigation, route }: Props) {
   const { palette } = useAppTheme();
   const { width } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
+  // Root insets, not SafeAreaView: inside the iOS full-screen modal SafeAreaView
+  // reported no top inset, so the header sat under the notch.
+  const insets = useSafeAreaInsets();
+  const rootStyle = [
+    styles.root,
+    {
+      backgroundColor: palette.background,
+      paddingTop: insets.top,
+      paddingBottom: insets.bottom,
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+    },
+  ];
   const listRef = useRef<FlatList<string>>(null);
 
   const steps = useMemo(() => recipe.steps.map((step) => step.trim()).filter(Boolean), [recipe.steps]);
@@ -125,7 +138,7 @@ export function CookModeScreen({ navigation, route }: Props) {
 
   const finish = () => {
     if (finished || isDeducting) return;
-    // Nothing to deduct or log: finishing only closes cook mode.
+    // Nothing to deduct: finishing only closes cook mode.
     if (recipe.ingredients.length === 0) {
       complete();
       return;
@@ -180,7 +193,7 @@ export function CookModeScreen({ navigation, route }: Props) {
 
   if (blocked) {
     return (
-      <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]}>
+      <View style={rootStyle}>
         {header}
         <View style={styles.blocked}>
           <Ionicons name="warning-outline" size={40} color={palette.warningText} />
@@ -192,7 +205,7 @@ export function CookModeScreen({ navigation, route }: Props) {
           </AppText>
           <PrimaryButton title={bg.cookMode.close} onPress={() => navigation.goBack()} />
         </View>
-      </SafeAreaView>
+      </View>
     );
   }
 
@@ -209,7 +222,7 @@ export function CookModeScreen({ navigation, route }: Props) {
   );
 
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: palette.background }]}>
+    <View style={rootStyle}>
       {header}
 
       {steps.length > 0 ? (
@@ -329,7 +342,7 @@ export function CookModeScreen({ navigation, route }: Props) {
           />
         )}
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 

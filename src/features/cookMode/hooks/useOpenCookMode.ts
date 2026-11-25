@@ -11,7 +11,7 @@ import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 type Navigation = { dispatch: (action: NavigationAction) => void };
 
 /**
- * Opens cook mode only for a recipe the allergen gate allows, with the same block copy as Start cooking.
+ * Opens cook mode only for a recipe the allergen gate allows, with the same block copy as cook mode's Done.
  * Takes the calling screen's navigation; the navigate action bubbles up from a tab or nested stack to the root.
  */
 export function useOpenCookMode(navigation: Navigation) {
