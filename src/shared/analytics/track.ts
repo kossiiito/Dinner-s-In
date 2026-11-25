@@ -1,7 +1,8 @@
 import { addCrashBreadcrumb } from '@/shared/monitoring/sentry';
 
 /**
- * Lightweight analytics facade. Swap implementation for Segment/Amplitude + Supabase edge ingest.
+ * Crash-breadcrumb facade only. Product analytics go through `track()` in
+ * ./analytics, which is typed, opt-in and server-validated.
  *
  * Events are also mirrored into Sentry as breadcrumbs: these calls already mark
  * the user's intent at each step, which is exactly the trail needed to
