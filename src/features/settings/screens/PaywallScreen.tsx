@@ -138,7 +138,8 @@ export function PaywallScreen(_props: Props) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      await billing.configure();
+      // No configure() here: BillingBootstrap owns it, and calling it without a
+      // user id signs RevenueCat out.
       setTier(await billing.getPlanTier());
       setPrices((await billing.getSubscriptionPrices()) ?? getFallbackSubscriptionPrices());
       setLoadError(null);
