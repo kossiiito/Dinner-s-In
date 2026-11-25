@@ -14,6 +14,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 import { isTimeoutError, newRequestId } from '../_shared/errorResponse.ts';
 import { classifyNonCookingBeverage } from './nonCookingBeverages.ts';
+import { applyPackSize } from './packSize.ts';
 import { base64TooLarge, readCappedBytes, readerFromRequest } from './receiptBody.ts';
 import { openAiFailure, receiptErrorResponse } from './receiptErrors.ts';
 import { parseReceiptModelContent } from './receiptModel.ts';
@@ -272,9 +273,13 @@ function normalizeItem(raw: unknown, purchaseDate: Date): PreviewItem | null {
     reminderDays = null;
   }
 
-  const quantity =
-    typeof r.quantity === 'number' && Number.isFinite(r.quantity) ? r.quantity : null;
   const unit = typeof r.unit === 'string' && r.unit.trim() ? r.unit.trim() : null;
+  const quantity = applyPackSize({
+    printedName: typeof r.printed_name === 'string' && r.printed_name.trim() ? r.printed_name : name,
+    lineMultiplier: r.line_multiplier,
+    quantity: typeof r.quantity === 'number' && Number.isFinite(r.quantity) ? r.quantity : null,
+    unit,
+  });
 
   const estimated_expires_at =
     estimatedDays != null ? toDateOnly(new Date(addDaysIso(purchaseDate, estimatedDays))) : null;
@@ -360,7 +365,9 @@ CRITICAL — Bulgarian Kaufland receipt layout:
 Each product usually has its name on one line, with quantity/weight details on the line directly below (or beside) it. Read these carefully:
 - A line shaped like "X,XXX KG" (comma decimal separator, e.g. "8,010 KG") is the WEIGHT of the product named directly above/beside it. Use it as quantity with unit "kg". It is NOT a separate product — never output it as its own item.
 - A line shaped like "N * X,XX" (e.g. "2 * 1,78", "5 * 0,45", "3 * 1,27") means quantity N at unit price X,XX, and belongs ONLY to the single product name line directly above it. Use quantity = N, unit = "pcs". The number after "*" is a unit price, NOT the quantity. It is NOT a separate product — never output it as its own item.
-- If a product name has no weight or "N * price" line under it, assume quantity = 1, unit = "pcs".
+- If a product name has no weight or "N * price" line under it, assume quantity = 1, unit = "pcs" (unless the name states a pack size, see below).
+- PACK SIZE: a piece count written inside the product name ("15бр", "10 бр", "6x", "x10") is the number of pieces in ONE pack. Quantity = pack size × number of packs, unit = "pcs". The number of packs is the N of the "N * price" line, or a "*N" / "x N" written after the pack size in the name (there it is a multiplier, not a price), otherwise 1. Examples: "Яйца L 15бр*3" → 45 pcs; "Яйца L 10бр" → 10 pcs; "Яйца L 10бр" with "2 * 3,49" under it → 20 pcs. Sizes in g/kg/ml/l are not piece counts.
+- For every item set "printed_name" to the product line exactly as printed (original language, including any pack size and "*N"), and "line_multiplier" to the number of packs/units bought as defined above (1 if none).
 - A single trailing letter after a price, such as "Б" or "А", is a Bulgarian VAT-rate marker, not a product — ignore it.
 - Skip entirely: store name/address/phone, "Кауфланд"/"Kaufland" header block, VAT/ЕИК/УНП/receipt-id numbers, date-time line, column headers like "Цена EUR", subtotal/total lines ("Обща сума", "Сума", "Наличен", "Ресто", "Карта", "В брой"), barcodes, and returnable container/bottle-deposit lines (e.g. "Кутия РЕТ").
 - Currency on these receipts is EUR.
@@ -379,6 +386,8 @@ JSON shape:
   "purchase_date": "YYYY-MM-DD"|null,
   "items": [{
     "name": string,
+    "printed_name": string,
+    "line_multiplier": number,
     "quantity": number|null,
     "unit": string|null,
     "category": "dairy"|"meat"|"produce"|"bakery"|"pantry_staple"|"frozen"|"beverage"|"other",
