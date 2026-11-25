@@ -18,10 +18,14 @@ import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { AppText } from '@/shared/ui/AppText';
 import { Card } from '@/shared/ui/Card';
+import { ErrorBanner } from '@/shared/ui/ErrorBanner';
 import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
 import { ScreenHeader } from '@/shared/ui/ScreenHeader';
+import { SkeletonCard } from '@/shared/ui/Skeleton';
+import { useRefresh } from '@/shared/ui/useRefresh';
+import { resolveViewState } from '@/shared/utils/viewState';
 
 type Props = NativeStackScreenProps<FamilyStackParamList, 'DinnerShare'>;
 
@@ -33,7 +37,6 @@ export function DinnerShareScreen({ navigation }: Props) {
     isLoadingActive,
     activeShareError,
     summary,
-    isLoadingSummary,
     summaryError,
     createShare,
     isCreating,
@@ -44,8 +47,16 @@ export function DinnerShareScreen({ navigation }: Props) {
     isLeavingOrEnding,
     attachProfile,
     detachProfile,
+    refetch: refetchShare,
   } = useDinnerShare();
-  const { profiles: myProfiles } = useHouseholdProfiles();
+  const {
+    profiles: myProfiles,
+    error: profilesError,
+    refetch: refetchProfiles,
+  } = useHouseholdProfiles();
+  const { refreshing, onRefresh } = useRefresh(() =>
+    Promise.all([refetchShare(), refetchProfiles()]),
+  );
   const setActiveShareId = useFamilySelectionStore((s) => s.setActiveShareId);
 
   const [codeInput, setCodeInput] = useState('');
@@ -143,7 +154,12 @@ export function DinnerShareScreen({ navigation }: Props) {
 
   const isHost = summary && userId ? summary.share.hostUserId === userId : false;
   const attachedProfileIds = new Set((summary?.profiles ?? []).map((p) => p.id));
-  const queryError = activeShareError ?? summaryError;
+  const queryError = activeShareError ?? summaryError ?? profilesError;
+  const shareState = resolveViewState({
+    isLoading: isLoadingActive,
+    error: activeShareError,
+    hasData: Boolean(activeShareId),
+  });
 
   return (
     <Screen scroll keyboard padded edges={['top', 'left', 'right']}>
@@ -162,14 +178,11 @@ export function DinnerShareScreen({ navigation }: Props) {
           </Card>
         ) : null}
         {queryError ? (
-          <Card>
-            <AppText style={{ color: palette.danger }}>
-              {queryError instanceof Error ? queryError.message : bg.common.error}
-            </AppText>
-          </Card>
+          <ErrorBanner error={queryError} onRetry={onRefresh} retrying={refreshing} />
         ) : null}
 
-        {userId && !isLoadingActive && !activeShareId ? (
+        {userId && shareState === 'loading' ? <SkeletonCard /> : null}
+        {userId && shareState === 'empty' ? (
           <>
             <Card>
               <AppText variant="subtitle">{bg.family.noActiveShare}</AppText>
@@ -206,11 +219,7 @@ export function DinnerShareScreen({ navigation }: Props) {
           </>
         ) : null}
 
-        {activeShareId && (isLoadingSummary || !summary) ? (
-          <Card>
-            <AppText variant="muted">{bg.common.loading}</AppText>
-          </Card>
-        ) : null}
+        {activeShareId && !summary && !summaryError ? <SkeletonCard /> : null}
 
         {summary ? (
           <>

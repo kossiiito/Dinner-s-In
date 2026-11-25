@@ -270,6 +270,8 @@ export function useDinnerShare() {
     summary: summaryQuery.data ?? null,
     isLoadingSummary: summaryQuery.isLoading,
     summaryError: summaryQuery.error,
+    refetch: () =>
+      Promise.all([activeShareQuery.refetch(), activeShareId ? summaryQuery.refetch() : null]),
     createShare: () => createMutation.mutateAsync(),
     isCreating: createMutation.isPending,
     joinShare: (code: string) => joinMutation.mutateAsync(code),

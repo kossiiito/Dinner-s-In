@@ -556,6 +556,7 @@ export const bg = {
     nutritionSub: 'Targets & food log',
     settings: 'Settings',
     settingsSub: 'Account, theme, subscription',
+    version: '{name} · version {version}',
   },
   family: {
     profileActionsHint: 'Opens edit and delete actions',
@@ -687,6 +688,10 @@ export const bg = {
     loading: 'Loading…',
     error: 'Something went wrong',
     retry: 'Try again',
+    offlineTitle: 'No connection',
+    offlineBody: 'Check your internet connection and try again.',
+    loadErrorTitle: 'Could not update',
+    loadErrorBody: 'What you see may be incomplete or out of date.',
     min: 'min',
     fromPantry: 'from pantry',
     cancel: 'Cancel',

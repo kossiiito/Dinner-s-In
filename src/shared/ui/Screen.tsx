@@ -1,5 +1,12 @@
 import React from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  RefreshControlProps,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { Edge, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { spacing } from '@/shared/theme/spacing';
@@ -14,6 +21,8 @@ type Props = {
   // Opt-in for screens with text inputs: lifts content above the keyboard and
   // lets a scroll drag dismiss it.
   keyboard?: boolean;
+  // Pull-to-refresh; only applies when `scroll` is set.
+  refreshControl?: React.ReactElement<RefreshControlProps>;
 };
 
 // Android's top inset ends flush with the status bar, so content needs extra
@@ -25,7 +34,14 @@ export function useScreenTopInset(): number {
   return insets.top + EXTRA_TOP_INSET;
 }
 
-export function Screen({ children, scroll, padded = false, edges = ['left', 'right'], keyboard = false }: Props) {
+export function Screen({
+  children,
+  scroll,
+  padded = false,
+  edges = ['left', 'right'],
+  keyboard = false,
+  refreshControl,
+}: Props) {
   const { palette } = useAppTheme();
   const screenTopInset = useScreenTopInset();
   const tabInset = useFloatingTabBarInset();
@@ -62,6 +78,7 @@ export function Screen({ children, scroll, padded = false, edges = ['left', 'rig
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode={keyboard ? 'on-drag' : undefined}
             showsVerticalScrollIndicator={false}
+            refreshControl={refreshControl}
           >
             {children}
           </ScrollView>,

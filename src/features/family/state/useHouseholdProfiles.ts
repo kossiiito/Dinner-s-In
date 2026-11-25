@@ -121,6 +121,7 @@ export function useHouseholdProfiles() {
     profiles: query.data ?? [],
     isLoading: query.isLoading,
     error: query.error,
+    refetch: () => query.refetch(),
     createProfile: (input: MemberProfileInput) => createMutation.mutateAsync(input),
     updateProfile: (id: string, input: MemberProfileInput) => updateMutation.mutateAsync({ id, input }),
     deleteProfile: (id: string) => deleteMutation.mutateAsync(id),

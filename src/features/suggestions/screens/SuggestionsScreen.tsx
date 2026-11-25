@@ -64,6 +64,7 @@ import { isImplicitlyAvailable, spiceLabelsForIds } from '@/shared/constants/spi
 import { bg } from '@/shared/i18n/strings';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { useOnboardingStore } from '@/shared/storage/onboardingStore';
+import { useRefresh } from '@/shared/ui/useRefresh';
 import { isQuotaExceededError } from '@/shared/utils/quotaErrors';
 import { radius, spacing } from '@/shared/theme/spacing';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
@@ -165,12 +166,18 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   const { startCooking, isDeducting } = useStartCooking();
   const { userId: shoppingUserId, addManyItems, isAddingMany } = useShoppingList();
 
-  const { profiles: familyProfiles } = useHouseholdProfiles();
+  const { profiles: familyProfiles, refetch: refetchProfiles } = useHouseholdProfiles();
   const activeProfileIds = useFamilySelectionStore((s) => s.activeProfileIds);
   const avatarSelections = useProfileAvatarStore((s) => s.avatars);
   const toggleFamilyProfile = useFamilySelectionStore((s) => s.toggleProfile);
   const activeProfiles = familyProfiles.filter((p) => activeProfileIds.includes(p.id));
-  const { summary: dinnerShareSummary, activeShareId: liveShareId } = useDinnerShare();
+  const {
+    summary: dinnerShareSummary,
+    activeShareId: liveShareId,
+    refetch: refetchShare,
+  } = useDinnerShare();
+  // Only re-reads household and guest restrictions. It never asks for a recipe.
+  const { refreshControl } = useRefresh(() => Promise.all([refetchProfiles(), refetchShare()]));
   const isDinnerShareHost = Boolean(
     dinnerShareSummary && userId && dinnerShareSummary.share.hostUserId === userId,
   );
@@ -619,6 +626,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
         <ScrollView
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          refreshControl={refreshControl}
           contentContainerStyle={[
             styles.content,
             { paddingTop: topInset, paddingBottom: dockBottom + 56 + dockExtra + spacing.xl },

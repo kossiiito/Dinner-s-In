@@ -19,8 +19,12 @@ import { usePantryStore } from '@/features/pantry/state/pantryStore';
 import { trackEvent } from '@/shared/analytics/track';
 import { bg } from '@/shared/i18n/strings';
 import { spacing } from '@/shared/theme/spacing';
+import { ErrorBanner } from '@/shared/ui/ErrorBanner';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
+import { SkeletonCard } from '@/shared/ui/Skeleton';
+import { useRefresh } from '@/shared/ui/useRefresh';
+import { resolveViewState } from '@/shared/utils/viewState';
 
 type Props = BottomTabScreenProps<MainTabParamList, 'Home'>;
 
@@ -37,7 +41,9 @@ export function HomeScreen({ navigation }: Props) {
     s.currentUserId ? s.progressByUser[s.currentUserId] : undefined,
   );
   const markPantryReady = useGettingStartedStore((s) => s.markPantryReady);
-  const { addItemAndSync, updateItemAndSync } = usePantrySyncController();
+  const { addItemAndSync, updateItemAndSync, refresh, remote, isSyncing, lastError } =
+    usePantrySyncController();
+  const { refreshing, onRefresh, refreshControl } = useRefresh(refresh);
   const [quickAddItem, setQuickAddItem] = useState<QuickAddItem | null>(null);
   const [quickAddExistingId, setQuickAddExistingId] = useState<string | null>(null);
   const [manualAddOpen, setManualAddOpen] = useState(false);
@@ -52,6 +58,13 @@ export function HomeScreen({ navigation }: Props) {
     gettingStartedProgress?.active &&
     getGettingStartedPercent(gettingStartedProgress) < 100;
   const pantryEmpty = items.length === 0;
+  // An empty local pantry is not known to be empty until the first pull ends.
+  const pantryLoading =
+    resolveViewState({
+      isLoading: !refreshing && (isSyncing || remote.isLoading),
+      error: lastError,
+      hasData: !pantryEmpty,
+    }) === 'loading';
 
   const selectedIds = useMemo(() => {
     const ids = new Set<string>();
@@ -120,8 +133,12 @@ export function HomeScreen({ navigation }: Props) {
   );
 
   return (
-    <Screen scroll padded edges={['top', 'left', 'right']}>
+    <Screen scroll padded edges={['top', 'left', 'right']} refreshControl={refreshControl}>
       <View style={styles.content}>
+        {lastError ? (
+          <ErrorBanner error={lastError} onRetry={onRefresh} retrying={refreshing} />
+        ) : null}
+
         {showGettingStarted ? (
           <GettingStartedCard
             progress={gettingStartedProgress}
@@ -132,20 +149,24 @@ export function HomeScreen({ navigation }: Props) {
           />
         ) : null}
 
-        <HeroCard
-          ctaLabel={pantryEmpty ? bg.home.ctaAddIngredients : bg.home.ctaSuggestions}
-          onPress={() => {
-            if (pantryEmpty) {
-              setQuickAddItem(null);
-              setQuickAddExistingId(null);
-              setManualAddOpen(true);
-              trackEvent('home_cta_add_ingredients');
-              return;
-            }
-            trackEvent('home_cta_suggestions');
-            navigation.navigate('Suggestions');
-          }}
-        />
+        {pantryLoading ? (
+          <SkeletonCard />
+        ) : (
+          <HeroCard
+            ctaLabel={pantryEmpty ? bg.home.ctaAddIngredients : bg.home.ctaSuggestions}
+            onPress={() => {
+              if (pantryEmpty) {
+                setQuickAddItem(null);
+                setQuickAddExistingId(null);
+                setManualAddOpen(true);
+                trackEvent('home_cta_add_ingredients');
+                return;
+              }
+              trackEvent('home_cta_suggestions');
+              navigation.navigate('Suggestions');
+            }}
+          />
+        )}
 
         {pantryEmpty ? null : (
           <PantrySummaryCard

@@ -29,10 +29,14 @@ import { isQuotaExceededError } from '@/shared/utils/quotaErrors';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 import { AppText } from '@/shared/ui/AppText';
 import { Card } from '@/shared/ui/Card';
+import { ErrorBanner } from '@/shared/ui/ErrorBanner';
 import { Input } from '@/shared/ui/Input';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen, useScreenTopInset } from '@/shared/ui/Screen';
+import { SkeletonCard, SkeletonLines } from '@/shared/ui/Skeleton';
 import { useFloatingTabBarInset } from '@/shared/ui/useFloatingTabBarInset';
+import { useRefresh } from '@/shared/ui/useRefresh';
+import { resolveViewState } from '@/shared/utils/viewState';
 
 type Props = NativeStackScreenProps<FamilyStackParamList, 'FamilyHub'>;
 
@@ -52,6 +56,9 @@ export function FamilyScreen({ navigation }: Props) {
   const clearProfile = useFamilySelectionStore((state) => state.clearProfile);
   const setActiveShareId = useFamilySelectionStore((state) => state.setActiveShareId);
   const share = useDinnerShare();
+  const { refreshing, onRefresh, refreshControl } = useRefresh(() =>
+    Promise.all([profilesQuery.refetch(), share.refetch()]),
+  );
   const [isPremium, setIsPremium] = useState(false);
   const [checkingPlan, setCheckingPlan] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -170,6 +177,17 @@ export function FamilyScreen({ navigation }: Props) {
   const attached = new Set((share.summary?.profiles ?? []).map((profile) => profile.id));
   const isHost = Boolean(share.summary && userId && share.summary.share.hostUserId === userId);
   const codeReady = isInviteCode(code);
+  const profilesState = resolveViewState({
+    isLoading: profilesQuery.isLoading,
+    error: profilesQuery.error,
+    hasData: profilesQuery.profiles.length > 0,
+  });
+  const shareState = resolveViewState({
+    isLoading: share.isLoadingActive,
+    error: share.activeShareError,
+    hasData: Boolean(share.activeShareId),
+  });
+  const shareError = share.activeShareError ?? share.summaryError;
 
   return (
     <Screen keyboard padded edges={['left', 'right']}>
@@ -179,6 +197,7 @@ export function FamilyScreen({ navigation }: Props) {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
       >
         {!userId ? <Card><AppText style={{ color: palette.danger }}>{bg.family.signIn}</AppText></Card> : null}
         <View style={styles.sectionHeading}>
@@ -195,7 +214,10 @@ export function FamilyScreen({ navigation }: Props) {
             </Pressable>
           ) : null}
         </View>
-        <Card>
+        {profilesQuery.error ? (
+          <ErrorBanner error={profilesQuery.error} onRetry={onRefresh} retrying={refreshing} />
+        ) : null}
+        {profilesState === 'error' && !showForm ? null : <Card>
           {showForm ? (
             <HouseholdProfileForm
               value={form}
@@ -205,8 +227,8 @@ export function FamilyScreen({ navigation }: Props) {
               onCancel={closeForm}
             />
           ) : null}
-          {profilesQuery.isLoading ? <AppText variant="muted">{bg.common.loading}</AppText> : null}
-          {!showForm && !profilesQuery.isLoading && profilesQuery.profiles.length === 0 ? (
+          {profilesState === 'loading' ? <SkeletonLines /> : null}
+          {!showForm && profilesState === 'empty' ? (
             <AppText variant="muted">{bg.family.noProfiles}</AppText>
           ) : null}
           {profilesQuery.profiles.map((profile, index) => {
@@ -238,21 +260,16 @@ export function FamilyScreen({ navigation }: Props) {
               </View>
             );
           })}
-        </Card>
+        </Card>}
         <View style={styles.sectionHeading}>
           <AppText variant="subtitle" style={styles.sectionTitle}>{bg.family.shareTitle}</AppText>
         </View>
         {error ? <Card><AppText style={{ color: palette.danger }}>{error}</AppText></Card> : null}
-        {share.activeShareError || share.summaryError ? (
-          <Card>
-            <AppText style={{ color: palette.danger }}>
-              {(share.activeShareError ?? share.summaryError) instanceof Error
-                ? (share.activeShareError ?? share.summaryError)?.message
-                : bg.common.error}
-            </AppText>
-          </Card>
+        {shareError ? (
+          <ErrorBanner error={shareError} onRetry={onRefresh} retrying={refreshing} />
         ) : null}
-        {userId && !share.isLoadingActive && !share.activeShareId ? (
+        {userId && shareState === 'loading' ? <SkeletonCard /> : null}
+        {userId && shareState === 'empty' ? (
           <Card>
             <View style={styles.shareIntro}>
               <View style={[styles.shareIcon, { backgroundColor: palette.primaryMuted }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -293,7 +310,7 @@ export function FamilyScreen({ navigation }: Props) {
             </View>
           </Card>
         ) : null}
-        {share.activeShareId && (share.isLoadingSummary || !share.summary) ? <Card><AppText variant="muted">{bg.common.loading}</AppText></Card> : null}
+        {share.activeShareId && !share.summary && !share.summaryError ? <SkeletonCard /> : null}
         {share.summary ? <Card>
           <AppText variant="subtitle">{bg.family.activeShareTitle}</AppText>
           {isHost ? <AppText variant="title" style={styles.inviteCode}>{share.summary.share.inviteCode}</AppText> : null}

@@ -51,11 +51,13 @@ import { AppText } from '@/shared/ui/AppText';
 import { Card } from '@/shared/ui/Card';
 import { Chip } from '@/shared/ui/Chip';
 import { Screen, useScreenTopInset } from '@/shared/ui/Screen';
+import { SkeletonCard } from '@/shared/ui/Skeleton';
 import {
   FLOATING_TAB_ISLAND_HEIGHT,
   floatingTabBarBottomOffset,
   useFloatingTabBarInset,
 } from '@/shared/ui/useFloatingTabBarInset';
+import { resolveViewState } from '@/shared/utils/viewState';
 
 type Props = BottomTabScreenProps<MainTabParamList, 'Pantry'>;
 
@@ -277,8 +279,13 @@ export function PantryScreen({ navigation }: Props) {
   const [search, setSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [filter, setFilter] = useState<PantryListFilter>('all');
-  const { items, addItemAndSync, updateItemAndSync, removeItemAndSync, isSyncing, lastError } =
+  const { items, addItemAndSync, updateItemAndSync, removeItemAndSync, remote, isSyncing, lastError } =
     usePantrySyncController();
+  const viewState = resolveViewState({
+    isLoading: isSyncing || remote.isLoading,
+    error: lastError,
+    hasData: items.length > 0,
+  });
 
   const expiringIds = useMemo(() => expiringPantryIds(items), [items]);
   const filteredItems = useMemo(() => {
@@ -562,7 +569,7 @@ export function PantryScreen({ navigation }: Props) {
         )}
         ListHeaderComponent={header}
         ListEmptyComponent={
-          <Card style={styles.empty}>
+          viewState === 'loading' ? <SkeletonCard /> : <Card style={styles.empty}>
             <View style={[styles.emptyIcon, { backgroundColor: palette.primaryMuted }]}>
               <Image
                 source={require('../../../../assets/pantry-icons/basket.png')}
