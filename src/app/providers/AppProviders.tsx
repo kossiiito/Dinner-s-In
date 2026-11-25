@@ -5,29 +5,13 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { PreferencesSyncBootstrap } from '@/features/preferences/hooks/usePreferencesSync';
-import { getBillingService } from '@/services/billing';
 import { createAppQueryClient } from '@/shared/api/queryClient';
 import { prewarmInterstitialAds } from '@/shared/ads/interstitialAds';
 import { ThemeProvider } from '@/shared/theme/ThemeProvider';
 import { AppDialogHost } from '@/shared/ui/dialog/AppDialogHost';
 
 import { RootNavigator } from '../navigation/RootNavigator';
-
-function BillingBootstrap() {
-  const { userId } = useAuthSession();
-
-  useEffect(() => {
-    void getBillingService()
-      .configure(userId)
-      .catch((error: unknown) => {
-        if (__DEV__) {
-          console.warn('[billing] configure failed', error);
-        }
-      });
-  }, [userId]);
-
-  return null;
-}
+import { BillingBootstrap } from './BillingBootstrap';
 
 function AdsBootstrap() {
   useEffect(() => {
