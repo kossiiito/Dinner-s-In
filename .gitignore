@@ -17,6 +17,10 @@ expo-env.d.ts
 *.p12
 *.key
 *.mobileprovision
+*.keystore
+google-services.json
+GoogleService-Info.plist
+service-account*.json
 
 # Metro
 .metro-health-check*
@@ -45,6 +49,8 @@ coverage/
 
 # secrets
 .env
+.env.production
+.env.preview
 
 # IDE
 .idea/
