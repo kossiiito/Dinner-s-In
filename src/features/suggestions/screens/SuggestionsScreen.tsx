@@ -112,6 +112,7 @@ function poolErrorCopy(message: string): { title: string; body?: string } {
     return { title: message };
   }
   if (message === 'POOL_HOURLY_LIMIT') return { title: bg.suggestions.poolHourlyLimit };
+  if (isQuotaExceededError(message)) return { title: bg.suggestions.quotaExceeded };
   if (message === 'PREFERENCES_UNAVAILABLE') return { title: bg.safety.preferencesUnavailable };
   if (message === 'Sign in required') return { title: bg.suggestions.signIn };
   return { title: bg.suggestions.poolFailed };
@@ -456,6 +457,12 @@ export function SuggestionsScreen({ navigation, route }: Props) {
           setPoolView({ kind: 'recipe', recipe: result.recipe });
           setExpanded(false);
           track({ name: 'recipe_generated', props: { source: 'pool' } });
+        },
+        onError: (err) => {
+          if (serveGeneration.current !== requestId) return;
+          if (isQuotaExceededError(err.message)) {
+            navigation.getParent()?.navigate('Paywall' as never);
+          }
         },
       },
     );

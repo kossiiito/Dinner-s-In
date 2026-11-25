@@ -21,6 +21,14 @@ const RECIPE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
 const SERVED = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const SKIPPED = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const QUOTA = {
+  planTier: 'free' as const,
+  dayStart: '2026-10-23T21:00:00.000Z',
+  monthStart: '2026-09-30T21:00:00.000Z',
+  dailyLimit: 5,
+  monthlyLimit: 60,
+  familyMonthlyLimit: null,
+};
 const IMAGE = 'pool/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb/cccccccc-cccc-4ccc-8ccc-cccccccccccc.jpg';
 
 const INGREDIENTS = [{
@@ -59,6 +67,7 @@ class Store {
   recipes: Row[] = [];
   match: Row[] = [];
   recordMessage: string | null = null;
+  recordDetails: string | null = null;
   replay: Row | null = null;
   rpcs: Array<{ fn: string; args: Record<string, unknown> }> = [];
   reads = 0;
@@ -74,7 +83,10 @@ class Store {
         store.rpcs.push({ fn, args });
         if (fn === 'match_pool_candidates') return Promise.resolve({ data: store.match, error: null });
         if (fn === 'record_pool_serve') {
-          if (store.recordMessage) return Promise.resolve({ data: null, error: { message: store.recordMessage } });
+          if (store.recordMessage) {
+            const error = { message: store.recordMessage, details: store.recordDetails };
+            return Promise.resolve({ data: null, error });
+          }
           if (store.replay) return Promise.resolve({ data: [{ ...store.replay, replayed: true }], error: null });
           const existing = store.serves.find((row) =>
             row.user_id === args.p_user_id && row.idempotency_key === args.p_idempotency_key
@@ -260,6 +272,8 @@ function request(partial: Record<string, unknown> = {}) {
     avoidanceTerms: [] as string[],
     now: new Date('2026-10-24T12:00:00.000Z'),
     sampleQuality: async () => 1,
+    quota: QUOTA,
+    quotaExceeded: (detail: string | null) => new Response(JSON.stringify({ quota: detail }), { status: 429 }),
     ...partial,
   };
 }
@@ -651,4 +665,44 @@ Deno.test('a replayed probation recipe is refused once the user has an allergen 
     store.lines.push(line(RECIPE));
     await assertRefusedReplay(store, partial);
   }
+});
+
+Deno.test('a pool serve is recorded with the meal quota window and limits', async () => {
+  clearIngredientCatalogCache();
+  const store = new Store();
+  store.pool.push(recipe(RECIPE, 'Rice bowl'));
+  store.lines.push(line(RECIPE));
+  store.match.push({ id: RECIPE, status: 'verified', alpha: 4, beta: 2 });
+  await servePoolRecipe(store.client(), request({
+    familyContext: true,
+    preferences: {},
+    keywords: [],
+    quota: { ...QUOTA, familyMonthlyLimit: 15 },
+  }));
+  const recorded = store.rpcs.find((call) => call.fn === 'record_pool_serve');
+  assertEquals(recorded?.args.p_plan_tier, 'free');
+  assertEquals(recorded?.args.p_day_start, QUOTA.dayStart);
+  assertEquals(recorded?.args.p_month_start, QUOTA.monthStart);
+  assertEquals(recorded?.args.p_daily_limit, 5);
+  assertEquals(recorded?.args.p_monthly_limit, 60);
+  assertEquals(recorded?.args.p_family_monthly_limit, 15);
+  assertEquals(recorded?.args.p_uses_family_context, true);
+});
+
+Deno.test('an exhausted quota returns the meal quota response and serves nothing', async () => {
+  clearIngredientCatalogCache();
+  const store = new Store();
+  store.pool.push(recipe(RECIPE, 'Rice bowl'), recipe(OTHER, 'Other bowl'));
+  store.lines.push(line(RECIPE), line(OTHER));
+  store.match.push(
+    { id: RECIPE, status: 'verified', alpha: 4, beta: 2 },
+    { id: OTHER, status: 'verified', alpha: 3, beta: 2 },
+  );
+  store.recordMessage = 'pool_quota_exceeded';
+  store.recordDetails = '{"outcome":"quota_exceeded","error":"daily_quota_exceeded","daily":5,"limit":5}';
+  const response = await servePoolRecipe(store.client(), request());
+  assertEquals(response.status, 429);
+  assertEquals(await response.json(), { quota: store.recordDetails });
+  assertEquals(store.rpcs.filter((call) => call.fn === 'record_pool_serve').length, 1);
+  assertEquals(store.serves.length, 0);
 });

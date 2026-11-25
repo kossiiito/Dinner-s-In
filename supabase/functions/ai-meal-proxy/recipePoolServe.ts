@@ -49,7 +49,7 @@ const corsHeaders = {
 
 interface PoolPage {
   data: unknown;
-  error: { message: string } | null;
+  error: { message: string; details?: string | null } | null;
 }
 
 interface PoolFilter extends PromiseLike<PoolPage> {
@@ -101,6 +101,19 @@ export interface PoolServeInput {
   avoidanceTerms: readonly string[];
   now?: Date;
   sampleQuality?: QualityDraw;
+  /** The same window and limits an AI generation reserves against. */
+  quota: PoolServeQuota;
+  /** Builds the AI path's 429 from the reservation body record_pool_serve refused with. */
+  quotaExceeded: (detail: string | null) => Response;
+}
+
+export interface PoolServeQuota {
+  planTier: 'free' | 'premium';
+  dayStart: string;
+  monthStart: string;
+  dailyLimit: number;
+  monthlyLimit: number;
+  familyMonthlyLimit: number | null;
 }
 
 interface ServeSession {
@@ -150,6 +163,7 @@ interface IngredientLine {
 type RecordOutcome =
   | { kind: 'served'; serve: StoredServe; replayed: boolean }
   | { kind: 'hourly' }
+  | { kind: 'quota'; detail: string | null }
   | { kind: 'skip' }
   | { kind: 'full' };
 
@@ -362,8 +376,11 @@ async function serveChecked(client: PoolServeClient, input: PoolServeInput): Pro
       recipeId: recipe.id,
       wasExploration: recipe.status === 'probation',
       recipesRowId,
+      quota: input.quota,
+      usesFamilyContext: input.familyContext,
     });
     if (recorded.kind === 'hourly') return hourlyLimit();
+    if (recorded.kind === 'quota') return input.quotaExceeded(recorded.detail);
     if (recorded.kind === 'full') {
       return json(200, { status: 'pool_empty', sessionId: session.id, reason: 'no_safe_candidates' });
     }
@@ -640,6 +657,8 @@ async function recordServe(
     recipeId: string;
     wasExploration: boolean;
     recipesRowId: string;
+    quota: PoolServeQuota;
+    usesFamilyContext: boolean;
   },
 ): Promise<RecordOutcome> {
   const page = await client.rpc('record_pool_serve', {
@@ -649,7 +668,15 @@ async function recordServe(
     p_recipe_id: args.recipeId,
     p_was_exploration: args.wasExploration,
     p_recipes_row_id: args.recipesRowId,
+    p_plan_tier: args.quota.planTier,
+    p_day_start: args.quota.dayStart,
+    p_month_start: args.quota.monthStart,
+    p_daily_limit: args.quota.dailyLimit,
+    p_monthly_limit: args.quota.monthlyLimit,
+    p_family_monthly_limit: args.quota.familyMonthlyLimit,
+    p_uses_family_context: args.usesFamilyContext,
   });
+  if (page.error?.message === 'pool_quota_exceeded') return { kind: 'quota', detail: page.error.details ?? null };
   if (page.error) return classifyRecordError(page.error.message);
   const row = firstRecord(page.data);
   if (!row) throw new Error('pool_serve_failed');
@@ -1055,6 +1082,7 @@ function asResult(value: unknown): Promise<PoolPage> {
     if (page.error == null) return { data: page.data, error: null };
     const error = asRecord(page.error);
     if (typeof error.message !== 'string') throw new Error('pool_serve_failed');
-    return { data: page.data, error: { message: error.message } };
+    const details = typeof error.details === 'string' ? error.details : null;
+    return { data: page.data, error: { message: error.message, details } };
   });
 }

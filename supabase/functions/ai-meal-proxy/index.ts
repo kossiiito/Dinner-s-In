@@ -44,7 +44,7 @@ import {
 } from '../_shared/quotaReservation.ts';
 import { scheduleRecipePoolShadow } from './recipePoolShadow.ts';
 import { parseDailyCap, scheduleRecipePoolIngest } from './recipePoolIngest.ts';
-import { isUserInPoolRollout, readMealSource, servePoolRecipe } from './recipePoolServe.ts';
+import { isUserInPoolRollout, readMealSource, servePoolRecipe, type PoolServeQuota } from './recipePoolServe.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -553,6 +553,26 @@ function mealQuotaResponse(tier: PlanTier, result: QuotaExceeded): Response {
   );
 }
 
+/** One source for the meal quota, so AI generations and pool serves reserve against the same limits. */
+function mealQuota(tier: PlanTier, usesFamilyContext: boolean, now: Date): PoolServeQuota {
+  return {
+    planTier: tier,
+    dayStart: sofiaDayStart(now).toISOString(),
+    monthStart: sofiaMonthStart(now).toISOString(),
+    dailyLimit: QUOTAS[tier].daily,
+    monthlyLimit: QUOTAS[tier].monthly,
+    familyMonthlyLimit: usesFamilyContext && tier === 'free' ? FAMILY_FILTERED_MONTHLY.free : null,
+  };
+}
+
+/** record_pool_serve refuses with reserve_metered_usage's own body as the error detail. */
+function poolQuotaResponse(tier: PlanTier, detail: string | null): Response {
+  if (detail == null) throw new Error('pool_quota_detail_missing');
+  const outcome = parseReservation(detail);
+  if (outcome.outcome !== 'quota_exceeded') throw new Error('pool_quota_detail_invalid');
+  return mealQuotaResponse(tier, outcome);
+}
+
 async function reserveMealGeneration(
   admin: AdminClient,
   userId: string,
@@ -560,19 +580,18 @@ async function reserveMealGeneration(
   usesFamilyContext: boolean,
   idempotencyKey: string | null,
 ): Promise<ReservationOutcome> {
-  const now = new Date();
-  const limits = QUOTAS[tier];
+  const quota = mealQuota(tier, usesFamilyContext, new Date());
   const { data, error } = await admin.rpc('reserve_metered_usage', {
     p_user_id: userId,
     p_meter: 'meal_generation',
-    p_plan_tier: tier,
-    p_day_start: sofiaDayStart(now).toISOString(),
+    p_plan_tier: quota.planTier,
+    p_day_start: quota.dayStart,
     p_week_start: null,
-    p_month_start: sofiaMonthStart(now).toISOString(),
-    p_daily_limit: limits.daily,
+    p_month_start: quota.monthStart,
+    p_daily_limit: quota.dailyLimit,
     p_weekly_limit: null,
-    p_monthly_limit: limits.monthly,
-    p_family_monthly_limit: usesFamilyContext && tier === 'free' ? FAMILY_FILTERED_MONTHLY.free : null,
+    p_monthly_limit: quota.monthlyLimit,
+    p_family_monthly_limit: quota.familyMonthlyLimit,
     p_uses_family_context: usesFamilyContext,
     p_idempotency_key: idempotencyKey,
   });
@@ -1520,6 +1539,8 @@ Deno.serve(async (req) => {
         keywords,
         familyContext: usesFamilyContext,
         avoidanceTerms,
+        quota: mealQuota(tier, usesFamilyContext, new Date()),
+        quotaExceeded: (detail) => poolQuotaResponse(tier, detail),
       });
     }
     // Early pantry refusal is before reservation, so it does not count.

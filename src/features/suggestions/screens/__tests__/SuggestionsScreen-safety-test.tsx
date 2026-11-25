@@ -219,14 +219,14 @@ async function press(element: Parameters<typeof fireEvent.press>[0]) {
   });
 }
 
-function renderSuggestions() {
+function renderSuggestions(parentNavigate: jest.Mock = jest.fn()) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return renderWithTheme(
     <QueryClientProvider client={queryClient}>
       <SuggestionsScreen
-        navigation={{ navigate: jest.fn(), getParent: () => ({ navigate: jest.fn() }) } as never}
+        navigation={{ navigate: jest.fn(), getParent: () => ({ navigate: parentNavigate }) } as never}
         route={{ key: 'Suggestions', name: 'Suggestions', params: undefined } as never}
       />
     </QueryClientProvider>,
@@ -327,6 +327,21 @@ describe('SuggestionsScreen pool actions', () => {
     expect(screen.getByText(bg.suggestions.createCustomWithAi)).toBeTruthy();
     expect(screen.queryByText('Bean stew')).toBeNull();
     expect(screen.queryByText('Tomato eggs')).toBeNull();
+  });
+
+  test('a pool quota refusal shows the quota message and opens the paywall', async () => {
+    const parentNavigate = jest.fn();
+    await renderSuggestions(parentNavigate);
+    expect(await screen.findByText('Tomato eggs')).toBeTruthy();
+
+    functionsInvoke.mockResolvedValue({
+      data: { error: 'daily_quota_exceeded', code: 'QUOTA_EXCEEDED', tier: 'free', daily: 5, limit: 5 },
+      error: new Error('Edge Function returned a non-2xx status code'),
+    });
+    await press(screen.getByText(bg.suggestions.showAnother));
+
+    expect(await screen.findByText(bg.suggestions.quotaExceeded)).toBeTruthy();
+    expect(parentNavigate).toHaveBeenCalledWith('Paywall');
   });
 });
 
