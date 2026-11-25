@@ -29,7 +29,7 @@ function openHttps(url: string) {
 }
 
 export function AuthScreen() {
-  const { palette } = useAppTheme();
+  const { palette, scheme } = useAppTheme();
   const {
     signInWithGoogle,
     signInWithApple,
@@ -128,7 +128,14 @@ export function AuthScreen() {
 
           {step === 'providers' ? (
             <View style={styles.form}>
-              <View style={[styles.modeRow, { backgroundColor: palette.cream }, busy && styles.disabled]}>
+              <View
+                style={[
+                  styles.modeRow,
+                  // Dark cream equals the screen background, so the track would vanish; match SegmentedControl.
+                  { backgroundColor: scheme === 'dark' ? palette.border : palette.cream },
+                  busy && styles.disabled,
+                ]}
+              >
                 <Pressable
                   accessibilityRole="tab"
                   accessibilityState={{ selected: !isRegister, disabled: busy }}
