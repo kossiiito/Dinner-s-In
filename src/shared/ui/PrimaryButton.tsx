@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { radius, spacing } from '@/shared/theme/spacing';
 import { typography } from '@/shared/theme/typography';
 import { useAppTheme } from '../theme/ThemeProvider';
+import { lightImpact } from './haptics';
 
 type Props = {
   title: string;
@@ -55,7 +56,10 @@ export function PrimaryButton({
 
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => {
+        lightImpact();
+        onPress();
+      }}
       disabled={disabled || loading}
       accessibilityRole="button"
       accessibilityState={{ disabled: Boolean(disabled || loading), busy: Boolean(loading) }}

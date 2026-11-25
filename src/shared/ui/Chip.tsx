@@ -6,6 +6,7 @@ import { typography } from '@/shared/theme/typography';
 import { useAppTheme } from '@/shared/theme/ThemeProvider';
 
 import { AppText } from './AppText';
+import { lightImpact } from './haptics';
 
 type Props = {
   label: string;
@@ -22,7 +23,10 @@ export function Chip({ label, selected, onPress, icon, accessibilityRole, access
 
   return (
     <Pressable
-      onPress={onPress}
+      onPress={onPress ? () => {
+        lightImpact();
+        onPress();
+      } : undefined}
       disabled={!onPress}
       accessibilityRole={onPress ? (accessibilityRole ?? 'button') : undefined}
       accessibilityLabel={accessibilityLabel}
