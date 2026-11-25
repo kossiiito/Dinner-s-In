@@ -15,6 +15,8 @@ import { Card } from '@/shared/ui/Card';
 import { Screen } from '@/shared/ui/Screen';
 import { ScreenHeader } from '@/shared/ui/ScreenHeader';
 
+import appConfig from '../../../../app.json';
+
 type Props = CompositeScreenProps<
   NativeStackScreenProps<MoreStackParamList, 'MoreMenu'>,
   BottomTabScreenProps<MainTabParamList, 'More'>
@@ -32,6 +34,7 @@ export function MoreMenuScreen({ navigation }: Props) {
 
   return (
     <Screen scroll padded edges={['top', 'left', 'right']}>
+      <ScreenHeader title={bg.more.title} />
       <View style={styles.menu}>
         {MENU_ITEMS.map((item) => (
           <Card
@@ -51,6 +54,11 @@ export function MoreMenuScreen({ navigation }: Props) {
           </Card>
         ))}
       </View>
+      <AppText variant="caption" style={styles.footer}>
+        {bg.more.version
+          .replace('{name}', appConfig.expo.name)
+          .replace('{version}', appConfig.expo.version)}
+      </AppText>
     </Screen>
   );
 }
@@ -72,6 +80,7 @@ export function SettingsDetailScreen({ navigation }: NativeStackScreenProps<More
 
 const styles = StyleSheet.create({
   menu: { gap: spacing.md, paddingBottom: spacing.xxxl },
+  footer: { marginTop: 'auto', textAlign: 'center' },
   content: { marginTop: spacing.lg, gap: spacing.md, paddingBottom: spacing.xxxl },
   menuCard: { paddingVertical: spacing.md },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
