@@ -115,7 +115,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   header: {
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -144,7 +144,7 @@ const styles = StyleSheet.create({
     marginLeft: 24,
   },
   itemRow: {
-    minHeight: 40,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
