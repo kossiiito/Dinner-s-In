@@ -16,6 +16,7 @@ import { ProfileAvatar } from '@/features/family/components/ProfileAvatar';
 import { useFavorites } from '@/features/favorites/hooks/useFavorites';
 import { PremiumCtaCard } from '@/features/home/components/PremiumCtaCard';
 import { usePantryStore } from '@/features/pantry/state/pantryStore';
+import { useOpenCookMode } from '@/features/cookMode/hooks/useOpenCookMode';
 import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
 import { getUseSoonItems } from '@/features/pantry/utils/useSoonItems';
 import { keywordsForDietTags, mergeMealPreferences } from '@/features/preferences/mergeMealPreferences';
@@ -164,6 +165,7 @@ export function SuggestionsScreen({ navigation, route }: Props) {
   poolResetRef.current = pool.reset;
   const { isFavorite, addFavorite, removeFavorite, isToggling } = useFavorites();
   const { startCooking, isDeducting } = useStartCooking();
+  const openCookMode = useOpenCookMode(navigation);
   const { userId: shoppingUserId, addManyItems, isAddingMany } = useShoppingList();
 
   const { profiles: familyProfiles, refetch: refetchProfiles } = useHouseholdProfiles();
@@ -901,6 +903,21 @@ export function SuggestionsScreen({ navigation, route }: Props) {
               />
             ) : null}
 
+            <PrimaryButton
+              title={bg.cookMode.open}
+              accessibilityHint={bg.cookMode.openHint}
+              variant="secondary"
+              iconName="restaurant-outline"
+              disabled={recipeActionsBlocked}
+              onPress={() => {
+                if (recipeActionsBlocked) {
+                  showRecipeSafetyBlock();
+                  return;
+                }
+                openCookMode(generatedRecipe, sessionId);
+              }}
+              style={{ marginTop: spacing.md }}
+            />
             <PrimaryButton
               title={bg.suggestions.startCooking}
               variant="primary"

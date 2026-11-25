@@ -126,3 +126,28 @@ describe('cancelPantryReminder', () => {
     await expect(cancelPantryReminder('Milk')).resolves.toBeUndefined();
   });
 });
+
+describe('foreground notification handler', () => {
+  test('rings for a cook-mode timer and stays silent for pantry reminders', async () => {
+    const { setNotificationHandler } = jest.requireMock('expo-notifications') as {
+      setNotificationHandler: jest.Mock;
+    };
+    setNotificationHandler.mockClear();
+    // The handler is installed once per module load, so load a fresh copy.
+    await jest.isolateModulesAsync(async () => {
+      const fresh = await import('@/features/receipt/utils/scheduleReminders');
+      await fresh.ensureNotificationPermission();
+    });
+    const handler = setNotificationHandler.mock.calls[0]?.[0] as {
+      handleNotification: (n: { request: { identifier: string } }) => Promise<{ shouldPlaySound: boolean }>;
+    };
+
+    const timer = await handler.handleNotification({ request: { identifier: 'cook-timer:abc:0:0:5000' } });
+    const reminder = await handler.handleNotification({
+      request: { identifier: pantryReminderIdentifier('Milk') },
+    });
+
+    expect(timer.shouldPlaySound).toBe(true);
+    expect(reminder.shouldPlaySound).toBe(false);
+  });
+});

@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 
 import type { MoreStackParamList } from '@/app/navigation/types';
+import { useOpenCookMode } from '@/features/cookMode/hooks/useOpenCookMode';
 import { useFavorites } from '@/features/favorites/hooks/useFavorites';
 import { useStartCooking } from '@/features/pantry/hooks/useStartCooking';
 import { NutritionStats } from '@/features/suggestions/components/NutritionStats';
@@ -59,6 +60,7 @@ export function FavoritesScreen({ navigation }: Props) {
   const { favorites, userId, isLoading, removeFavorite } = useFavorites();
   const pictureQuota = useIllustrationQuota(userId);
   const { startCooking, isDeducting } = useStartCooking();
+  const openCookMode = useOpenCookMode(navigation);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [cookingId, setCookingId] = useState<string | null>(null);
   const refreshIllustration = () => {
@@ -188,6 +190,15 @@ export function FavoritesScreen({ navigation }: Props) {
               </>
             ) : null}
 
+            <PrimaryButton
+              title={bg.cookMode.open}
+              accessibilityLabel={`${bg.cookMode.open}: ${recipe.title}`}
+              accessibilityHint={bg.cookMode.openHint}
+              variant="secondary"
+              iconName="restaurant-outline"
+              onPress={() => openCookMode(recipe)}
+              style={{ marginTop: spacing.md }}
+            />
             <PrimaryButton
               title={bg.suggestions.startCooking}
               variant="primary"

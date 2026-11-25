@@ -19,6 +19,8 @@ import { AuthScreen } from '@/features/auth/screens/AuthScreen';
 
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 
+import { CookModeScreen } from '@/features/cookMode/screens/CookModeScreen';
+
 import { FavoritesScreen } from '@/features/favorites/screens/FavoritesScreen';
 
 import { DinnerShareScreen } from '@/features/family/screens/DinnerShareScreen';
@@ -302,6 +304,13 @@ export function RootNavigator() {
 
               options={{ presentation: 'modal', headerShown: false }}
 
+            />
+
+            <Stack.Screen
+              name="CookMode"
+              component={CookModeScreen}
+              // Full screen with no swipe-to-dismiss: a stray swipe must not end a cooking session.
+              options={{ presentation: 'fullScreenModal', headerShown: false, gestureEnabled: false }}
             />
 
           </>

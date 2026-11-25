@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 
+import { COOK_TIMER_NOTIFICATION_PREFIX } from '@/features/cookMode/utils/cookTimers';
 import { pantryNameKey, type PantryItem } from '@/features/pantry/state/pantryStore';
 import { bg } from '@/shared/i18n/strings';
 import { isExpoGo } from '@/shared/platform/expoRuntime';
@@ -30,10 +31,11 @@ async function getNotifications(): Promise<NotificationsModule | null> {
   if (!handlerReady) {
     handlerReady = true;
     notifications.setNotificationHandler({
-      handleNotification: async () => ({
+      handleNotification: async (notification) => ({
         shouldShowBanner: true,
         shouldShowList: true,
-        shouldPlaySound: false,
+        // A cook-mode timer is an alarm, so it rings even while the app is open.
+        shouldPlaySound: notification.request.identifier.startsWith(COOK_TIMER_NOTIFICATION_PREFIX),
         shouldSetBadge: false,
       }),
     });

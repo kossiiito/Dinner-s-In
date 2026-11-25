@@ -1,5 +1,7 @@
 import { NavigatorScreenParams } from '@react-navigation/native';
 
+import type { CookModeParams } from '@/features/cookMode/types';
+
 export type FamilyStackParamList = {
   FamilyHub: undefined;
   FamilyProfiles: undefined;
@@ -32,6 +34,7 @@ export type RootStackParamList = {
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
   Paywall: undefined;
   ReceiptScan: undefined;
+  CookMode: CookModeParams;
 };
 
 declare global {

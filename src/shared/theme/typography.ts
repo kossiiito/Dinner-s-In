@@ -4,6 +4,8 @@ export const typography = {
   hero: { fontSize: 26, fontFamily: 'Lora_600SemiBold', lineHeight: 34 },
   subtitle: { fontSize: 18, fontFamily: 'Lora_600SemiBold', lineHeight: 24 },
   body: { fontSize: 16, fontWeight: '400' as const, lineHeight: 22 },
+  // Cook mode step text, read at arm's length from the counter.
+  cookStep: { fontSize: 24, fontWeight: '400' as const, lineHeight: 34 },
   button: { fontSize: 16, fontWeight: '600' as const, lineHeight: 22 },
   input: { fontSize: 16, fontWeight: '400' as const, lineHeight: 22 },
   tab: { fontSize: 12, fontWeight: '600' as const, lineHeight: 16 },
