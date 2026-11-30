@@ -20,6 +20,22 @@ jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
   return { __esModule: true, default: MockSwipeable };
 });
 
+// gesture-handler 3 needs its native module and fires RectButton's onPress from
+// native gesture events, which fireEvent.press cannot drive.
+jest.mock('react-native-gesture-handler', () => {
+  const React = require('react');
+  const { Pressable } = require('react-native');
+
+  function MockRectButton({
+    enabled,
+    ...props
+  }: React.ComponentProps<typeof Pressable> & { enabled?: boolean }) {
+    return React.createElement(Pressable, { ...props, disabled: enabled === false });
+  }
+
+  return { RectButton: MockRectButton };
+});
+
 import { PantryRow } from '@/features/pantry/screens/PantryScreen';
 import type { PantryItem } from '@/features/pantry/state/pantryStore';
 import { bg } from '@/shared/i18n/strings';
