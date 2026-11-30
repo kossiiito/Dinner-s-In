@@ -52,11 +52,34 @@ describe('resolveSubscriptionDisplayPrices', () => {
     expect(resolveSubscriptionDisplayPrices(monthly, yearly, threeMonths).monthlyIntro).toBeUndefined();
   });
 
-  test('drops the intro when store prices are still the legacy catalog', () => {
-    const legacyMonthly: StoreProductPrice = { price: 9.99, priceString: '$9.99', currencyCode: 'USD' };
-    const legacyYearly: StoreProductPrice = { price: 79.99, priceString: '$79.99', currencyCode: 'USD' };
-    const prices = resolveSubscriptionDisplayPrices(legacyMonthly, legacyYearly, freeMonth);
-    expect(prices.monthlyIntro).toBeUndefined();
-    expect(prices.monthly).not.toBe('$9.99');
+  test.each([
+    ['AUD', 9.99, 'A$9.99', 99.99, 'A$99.99'],
+    ['USD', 9.99, '$9.99', 79.99, '$79.99'],
+    ['EUR', 6.49, '€6.49', 79.99, '€79.99'],
+  ])('shows the store price as it is (%s %s)', (currencyCode, month, monthText, year, yearText) => {
+    const prices = resolveSubscriptionDisplayPrices(
+      { price: month, priceString: monthText, currencyCode },
+      { price: year, priceString: yearText, currencyCode },
+      freeMonth,
+    );
+    expect(prices.monthly).toBe(monthText);
+    expect(prices.yearly).toBe(yearText);
+    expect(prices.monthlyIntro).toEqual({ priceString: null });
+  });
+
+  test('computes the yearly saving from the store prices', () => {
+    const at = (month: number, year: number) =>
+      resolveSubscriptionDisplayPrices(
+        { price: month, priceString: String(month), currencyCode: 'EUR' },
+        { price: year, priceString: String(year), currencyCode: 'EUR' },
+      ).yearlySavingsLabel;
+    expect(at(6.49, 65)).toBe('Save 17%');
+    expect(at(149, 1490)).toBe('Save 17%');
+    expect(at(10, 90)).toBe('Save 25%');
+  });
+
+  test('shows no saving when the yearly plan is not cheaper', () => {
+    const prices = resolveSubscriptionDisplayPrices(monthly, { ...yearly, price: 90, priceString: '$90.00' });
+    expect(prices.yearlySavingsLabel).toBe('');
   });
 });

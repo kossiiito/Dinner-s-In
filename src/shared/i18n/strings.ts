@@ -355,7 +355,7 @@ export const bg = {
     monthlyPrefix: 'Monthly',
     monthlyDesc: '600 recipe ideas/mo, 60 receipt scans/mo, no ads.',
     yearlyPrefix: 'Yearly',
-    yearlySavings: 'Save 17%',
+    yearlySavings: 'Save {percent}%',
     yearlyDesc: '7200 recipe ideas/yr (≈600/mo), unlimited family features.',
     monthlyIntroFree: 'First month free, then {price}/month. Cancels in the store.',
     monthlyIntroPaid: 'First month {intro}, then {price}/month. Cancels in the store.',

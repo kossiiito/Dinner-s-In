@@ -323,7 +323,8 @@ export function PaywallScreen(_props: Props) {
           <Badge label={bg.paywall.popular} variant="warning" />
 
           <AppText variant="subtitle" style={{ marginTop: spacing.sm }}>
-            {bg.paywall.yearlyPrefix} — {prices.yearly} ({prices.yearlySavingsLabel})
+            {bg.paywall.yearlyPrefix} — {prices.yearly}
+            {prices.yearlySavingsLabel ? ` (${prices.yearlySavingsLabel})` : ''}
           </AppText>
 
           <AppText variant="muted">{bg.paywall.yearlyDesc}</AppText>

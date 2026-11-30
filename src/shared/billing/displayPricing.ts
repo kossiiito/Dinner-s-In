@@ -1,4 +1,5 @@
 import { SUBSCRIPTION_PRICES } from '@/shared/constants/subscriptionPricing';
+import { bg } from '@/shared/i18n/strings';
 
 export type DisplayCurrency = 'USD' | 'EUR';
 
@@ -88,15 +89,6 @@ export function getFallbackSubscriptionPrices(): SubscriptionDisplayPrices {
   };
 }
 
-/** Pre-2026 Play/App Store prices — still returned by RevenueCat until store SKUs are updated. */
-const LEGACY_STORE_PRICES = {
-  USD: { monthly: 9.99, yearly: 79.99 },
-  EUR: { monthly: 9.99, yearly: 79.99 },
-} as const;
-
-/** Play Console sometimes reports annual price as 79.98 due to tax/rounding. */
-const LEGACY_YEARLY_ALIASES = [79.98, 79.99] as const;
-
 export type StoreProductPrice = {
   price: number;
   priceString: string;
@@ -127,47 +119,28 @@ function singleMonthIntro(
   return { priceString: intro.priceString };
 }
 
-function normalizeStoreCurrency(currencyCode: string | undefined): DisplayCurrency {
-  return currencyCode?.toUpperCase() === 'EUR' ? 'EUR' : 'USD';
-}
-
-function isLegacyMonthlyPrice(amount: number, currencyCode: string | undefined): boolean {
-  const currency = normalizeStoreCurrency(currencyCode);
-  return Math.abs(amount - LEGACY_STORE_PRICES[currency].monthly) < 0.02;
-}
-
-function isLegacyYearlyPrice(amount: number, currencyCode: string | undefined): boolean {
-  const currency = normalizeStoreCurrency(currencyCode);
-  const legacy = LEGACY_STORE_PRICES[currency].yearly;
-  if (Math.abs(amount - legacy) < 0.02) return true;
-  return LEGACY_YEARLY_ALIASES.some((value) => Math.abs(amount - value) < 0.02);
+/** Computed per storefront: the store rounds each currency differently. Empty when not cheaper. */
+function yearlySavingsLabel(monthly: number, yearly: number): string {
+  const percent = Math.round((1 - yearly / (monthly * 12)) * 100);
+  return percent > 0 ? bg.paywall.yearlySavings.replace('{percent}', String(percent)) : '';
 }
 
 /**
- * Prefer localized store price strings when offerings are loaded and prices reflect
- * the current catalog. Fall back to SUBSCRIPTION_PRICES when store still returns
- * legacy SKUs (e.g. $9.99 / $79.98 before Play Console update).
+ * The store's localized price strings are what the user is charged, so they are shown as they are.
+ * SUBSCRIPTION_PRICES is used only when the store returned no prices.
  */
 export function resolveSubscriptionDisplayPrices(
   monthly?: StoreProductPrice | null,
   yearly?: StoreProductPrice | null,
   intro?: StoreIntroPrice | null,
 ): SubscriptionDisplayPrices {
-  const fallback = getFallbackSubscriptionPrices();
-  if (!monthly?.priceString || !yearly?.priceString) return fallback;
-
-  if (
-    isLegacyMonthlyPrice(monthly.price, monthly.currencyCode) ||
-    isLegacyYearlyPrice(yearly.price, yearly.currencyCode)
-  ) {
-    return fallback;
-  }
+  if (!monthly?.priceString || !yearly?.priceString) return getFallbackSubscriptionPrices();
 
   const monthlyIntro = singleMonthIntro(intro);
   return {
     monthly: monthly.priceString,
     yearly: yearly.priceString,
-    yearlySavingsLabel: SUBSCRIPTION_PRICES.yearlySavingsLabel,
+    yearlySavingsLabel: yearlySavingsLabel(monthly.price, yearly.price),
     ...(monthlyIntro ? { monthlyIntro } : {}),
   };
 }
