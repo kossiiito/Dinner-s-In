@@ -11,8 +11,8 @@
     },
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true,
-      "bundleIdentifier": "com.mealbuddy.app",
+      "supportsTablet": false,
+      "bundleIdentifier": "com.dinnersin.app",
       "buildNumber": "1",
       "infoPlist": {
         "NSCameraUsageDescription": "Photograph store receipts to add items to your pantry.",
