@@ -78,9 +78,12 @@ export class RevenueCatBillingAdapter implements BillingPort {
       try {
         this.registerCustomerInfoListener(Purchases);
         await Purchases.logIn(userId);
+        // A newer account switch or sign-out ran meanwhile and owns the state.
+        if (this.userId !== userId) return;
         this.signedIn = true;
         await this.refreshTier();
       } catch (error) {
+        if (this.userId !== userId) return;
         if (__DEV__) {
           console.warn('[billing] RevenueCat refresh failed', error);
         }
@@ -106,8 +109,10 @@ export class RevenueCatBillingAdapter implements BillingPort {
       }
       await Purchases.configure({ apiKey, appUserID: userId });
       this.configured = true;
-      this.signedIn = Boolean(userId);
       this.registerCustomerInfoListener(Purchases);
+      // A sign-out or account switch during setup owns the state now.
+      if (this.userId !== userId) return;
+      this.signedIn = Boolean(userId);
       await this.refreshTier();
     } catch (error) {
       this.configured = false;
@@ -263,10 +268,14 @@ export class RevenueCatBillingAdapter implements BillingPort {
     if (!this.configured) return;
     const Purchases = await getPurchases();
     if (!Purchases) return;
+    const userId = this.userId;
     try {
       const info = await Purchases.getCustomerInfo();
+      // Info requested for a previous account must not label the current one.
+      if (this.userId !== userId) return;
       this.applyCustomerInfo(info);
     } catch {
+      if (this.userId !== userId) return;
       this.cachedTier = 'free';
     }
   }

@@ -232,6 +232,97 @@ describe('RevenueCatBillingAdapter', () => {
       expect(await adapter.getPlanTier()).toBe('free');
     });
 
+    describe('a late logIn of a previous account', () => {
+      function deferLogIn(): () => void {
+        let finish: () => void = () => undefined;
+        purchasesMock.logIn.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () => resolve({ customerInfo: customerInfoWithTier('premium') });
+            }),
+        );
+        return () => finish();
+      }
+
+      async function startUser1LogIn() {
+        const adapter = new RevenueCatBillingAdapter();
+        await adapter.configure('user-1');
+        await adapter.configure(undefined);
+        const finishUser1 = deferLogIn();
+        const user1 = adapter.configure('user-1');
+        return { adapter, finishUser1, user1 };
+      }
+
+      test('is ignored after the newer account switch failed', async () => {
+        const { adapter, finishUser1, user1 } = await startUser1LogIn();
+        purchasesMock.logIn.mockRejectedValueOnce(Object.assign(new Error('offline'), { code: '10' }));
+        await adapter.configure('user-2');
+
+        // The SDK is now on user-1, who has premium.
+        purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('premium'));
+        finishUser1();
+        await user1;
+
+        expect(await adapter.getPlanTier()).toBe('free');
+      });
+
+      test('is ignored after sign-out', async () => {
+        const { adapter, finishUser1, user1 } = await startUser1LogIn();
+        await adapter.configure(undefined);
+
+        purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('premium'));
+        finishUser1();
+        await user1;
+
+        expect(await adapter.getPlanTier()).toBe('free');
+      });
+
+      test('does not apply its customer info after the newer user signed in', async () => {
+        const { adapter, finishUser1, user1 } = await startUser1LogIn();
+        const onTierChange = jest.fn();
+        adapter.subscribeToTierChanges(onTierChange);
+        finishUser1();
+        let finishUser1Info: () => void = () => undefined;
+        purchasesMock.getCustomerInfo.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishUser1Info = () => resolve(customerInfoWithTier('premium'));
+            }),
+        );
+        const infoCallsBefore = purchasesMock.getCustomerInfo.mock.calls.length;
+        // Let user-1's logIn settle so its customer-info request is in flight.
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(purchasesMock.getCustomerInfo.mock.calls.length).toBe(infoCallsBefore + 1);
+        await adapter.configure('user-2');
+
+        finishUser1Info();
+        await user1;
+
+        expect(onTierChange).not.toHaveBeenCalled();
+        expect(await adapter.getPlanTier()).toBe('free');
+      });
+    });
+
+    test('ignores a startup setup that finishes after sign-out', async () => {
+      let finishSetup: () => void = () => undefined;
+      purchasesMock.configure.mockImplementationOnce(
+        () =>
+          new Promise<undefined>((resolve) => {
+            finishSetup = () => resolve(undefined);
+          }),
+      );
+      const adapter = new RevenueCatBillingAdapter();
+      const startup = adapter.configure('user-1');
+      await new Promise((resolve) => setImmediate(resolve));
+      await adapter.configure(undefined);
+
+      purchasesMock.getCustomerInfo.mockResolvedValue(customerInfoWithTier('premium'));
+      finishSetup();
+      await startup;
+
+      expect(await adapter.getPlanTier()).toBe('free');
+    });
+
     test('does not call logOut when the app starts signed out', async () => {
       const adapter = new RevenueCatBillingAdapter();
 
