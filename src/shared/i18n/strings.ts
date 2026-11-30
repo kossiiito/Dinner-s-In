@@ -745,4 +745,9 @@ export const bg = {
     cancel: 'Cancel',
     ok: 'OK',
   },
+  errorBoundary: {
+    title: 'Something went wrong',
+    body: 'The app hit an unexpected error. Your data is safe.',
+    retry: 'Try again',
+  },
 } as const;

@@ -4,6 +4,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { createSessionFromUrl } from '@/features/auth/hooks/useAuthActions';
 import { bg } from '@/shared/i18n/strings';
+import { AppErrorBoundary } from '@/shared/ui/AppErrorBoundary';
 import { showAppDialog } from '@/shared/ui/dialog/showAppDialog';
 
 import { AppProviders } from './providers/AppProviders';
@@ -32,7 +33,11 @@ export function AppRoot() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <AppProviders />
+      {/* Above AppProviders so a throw in the theme or query providers is
+          caught too; "Try again" remounts them with a fresh query cache. */}
+      <AppErrorBoundary>
+        <AppProviders />
+      </AppErrorBoundary>
     </GestureHandlerRootView>
   );
 }

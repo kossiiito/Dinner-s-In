@@ -158,6 +158,17 @@ export function withCrashReporting<P extends Record<string, unknown>>(
   return sentry.wrap(RootComponent);
 }
 
+/**
+ * Reports a render error caught by an error boundary. React does not rethrow
+ * caught errors, so the SDK's global handler never sees them. The event goes
+ * through `beforeSend` like any other, and the component stack is not attached
+ * because the scrubber drops custom contexts anyway.
+ */
+export function reportRenderError(error: unknown): void {
+  if (!initialized || !sentry) return;
+  sentry.captureException(error);
+}
+
 /** Attaches a non-PII breadcrumb. No-op unless reporting is active. */
 export function addCrashBreadcrumb(breadcrumb: Breadcrumb): void {
   if (!initialized || !sentry) return;
