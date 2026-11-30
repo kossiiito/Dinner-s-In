@@ -33,7 +33,6 @@ export function AuthScreen() {
   const {
     signInWithGoogle,
     signInWithApple,
-    signInWithFacebook,
     signInWithPassword,
     signUpWithPassword,
     requestPasswordReset,
@@ -240,7 +239,6 @@ export function AuthScreen() {
                 {Platform.OS === 'ios' ? (
                   <SocialButton icon="logo-apple" label={bg.auth.continueApple} disabled={busy} onPress={() => void run(signInWithApple)} />
                 ) : null}
-                <SocialButton icon="logo-facebook" label={bg.auth.continueFacebook} disabled={busy} onPress={() => void run(signInWithFacebook)} />
               </View>
 
             </View>
