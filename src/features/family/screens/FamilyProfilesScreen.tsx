@@ -34,7 +34,7 @@ type Props = NativeStackScreenProps<FamilyStackParamList, 'FamilyProfiles'>;
 
 export function FamilyProfilesScreen({ navigation }: Props) {
   const { palette } = useAppTheme();
-  const { userId } = useAuthSession();
+  const { userId, isLoading: authLoading } = useAuthSession();
   const { profiles, isLoading, createProfile, updateProfile, deleteProfile, isSaving } =
     useHouseholdProfiles();
   const activeProfileIds = useFamilySelectionStore((s) => s.activeProfileIds);
@@ -200,7 +200,7 @@ export function FamilyProfilesScreen({ navigation }: Props) {
       <ScreenHeader showBack />
 
       <View style={styles.content}>
-        {!userId ? (
+        {!userId && !authLoading ? (
           <Card>
             <AppText style={{ color: palette.danger }}>{bg.family.signIn}</AppText>
           </Card>

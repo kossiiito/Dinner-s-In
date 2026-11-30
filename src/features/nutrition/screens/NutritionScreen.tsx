@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { MoreStackParamList } from '@/app/navigation/types';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { useFavorites, type FavoriteRecipe } from '@/features/favorites/hooks/useFavorites';
 import { LogSavedMealSheet } from '@/features/nutrition/components/LogSavedMealSheet';
 import { useNutritionLogs } from '@/features/nutrition/hooks/useNutritionLogs';
@@ -116,18 +117,24 @@ function ProgressBar({ value, target, color }: { value: number; target: number; 
 
 export function NutritionScreen(_props: Props) {
   const { palette } = useAppTheme();
-  const { profile, targets, userId, isLoading, saveProfile, isSaving, saveSuccess } = useNutritionProfileSync();
-  const { favorites, isLoading: favoritesLoading, removeFavorite, isToggling } = useFavorites();
+  const { profile, targets, userId, isLoading: profileLoading, saveProfile, isSaving, saveSuccess } =
+    useNutritionProfileSync();
+  const { favorites, isLoading: favoritesQueryLoading, removeFavorite, isToggling } = useFavorites();
   const {
     logs,
     totals,
-    isLoading: logsLoading,
+    isLoading: logsQueryLoading,
     addFromFavorite,
     isAddingFromFavorite,
     addFreeText,
     isAddingFreeText,
     removeLog,
   } = useNutritionLogs();
+  const { isLoading: authLoading } = useAuthSession();
+  // These queries stay disabled until auth resolves, so they would read as empty.
+  const isLoading = profileLoading || authLoading;
+  const favoritesLoading = favoritesQueryLoading || authLoading;
+  const logsLoading = logsQueryLoading || authLoading;
 
   const [profileOpen, setProfileOpen] = useState(false);
   const [heightInput, setHeightInput] = useState('');
@@ -258,7 +265,7 @@ export function NutritionScreen(_props: Props) {
       <ScreenHeader title={bg.nutrition.title} showBack />
 
       <View style={styles.content}>
-        {!userId ? <AppText style={{ color: palette.danger }}>{bg.nutrition.signIn}</AppText> : null}
+        {!userId && !authLoading ? <AppText style={{ color: palette.danger }}>{bg.nutrition.signIn}</AppText> : null}
 
         {isLoading ? (
           <Card>

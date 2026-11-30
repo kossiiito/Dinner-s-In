@@ -47,7 +47,7 @@ export function FamilyScreen({ navigation }: Props) {
   const { palette } = useAppTheme();
   const topInset = useScreenTopInset();
   const tabInset = useFloatingTabBarInset();
-  const { userId } = useAuthSession();
+  const { userId, isLoading: authLoading } = useAuthSession();
   const profilesQuery = useHouseholdProfiles();
   const activeProfileIds = useFamilySelectionStore((state) => state.activeProfileIds);
   const avatarSelections = useProfileAvatarStore((state) => state.avatars);
@@ -180,7 +180,8 @@ export function FamilyScreen({ navigation }: Props) {
   const isHost = Boolean(share.summary && userId && share.summary.share.hostUserId === userId);
   const codeReady = isInviteCode(code);
   const profilesState = resolveViewState({
-    isLoading: profilesQuery.isLoading,
+    // The profiles query stays disabled until auth resolves.
+    isLoading: profilesQuery.isLoading || authLoading,
     error: profilesQuery.error,
     hasData: profilesQuery.profiles.length > 0,
   });
@@ -208,7 +209,7 @@ export function FamilyScreen({ navigation }: Props) {
         showsVerticalScrollIndicator={false}
         refreshControl={refreshControl}
       >
-        {!userId ? <Card><AppText style={{ color: palette.danger }}>{bg.family.signIn}</AppText></Card> : null}
+        {!userId && !authLoading ? <Card><AppText style={{ color: palette.danger }}>{bg.family.signIn}</AppText></Card> : null}
         <View style={styles.sectionHeading}>
           <AppText variant="subtitle" style={styles.sectionTitle}>{bg.family.profilesTitle}</AppText>
           {userId && !showForm ? (

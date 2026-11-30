@@ -31,7 +31,7 @@ type Props = NativeStackScreenProps<FamilyStackParamList, 'DinnerShare'>;
 
 export function DinnerShareScreen({ navigation }: Props) {
   const { palette } = useAppTheme();
-  const { userId } = useAuthSession();
+  const { userId, isLoading: authLoading } = useAuthSession();
   const {
     activeShareId,
     isLoadingActive,
@@ -166,7 +166,7 @@ export function DinnerShareScreen({ navigation }: Props) {
       <ScreenHeader showBack />
 
       <View style={styles.content}>
-        {!userId ? (
+        {!userId && !authLoading ? (
           <Card>
             <AppText style={{ color: palette.danger }}>{bg.family.signIn}</AppText>
           </Card>

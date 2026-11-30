@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 
 import type { MoreStackParamList } from '@/app/navigation/types';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { PantryItemIcon } from '@/features/pantry/components/PantryItemIcon';
 import { inferPantryCategory, pantryIconTone } from '@/features/pantry/utils/pantryDisplay';
 import { readMutationError, useShoppingList, type ShoppingItem } from '@/features/shopping/hooks/useShoppingList';
@@ -24,8 +25,11 @@ type Props = NativeStackScreenProps<MoreStackParamList, 'Shopping'>;
 
 export function ShoppingScreen(_props: Props) {
   const { palette } = useAppTheme();
-  const { items, userId, addItem, toggleItem, removeItem, clearChecked, isAdding, isClearing, isLoading } =
+  const { items, userId, addItem, toggleItem, removeItem, clearChecked, isAdding, isClearing, isLoading: listLoading } =
     useShoppingList();
+  const { isLoading: authLoading } = useAuthSession();
+  // The list query stays disabled until auth resolves.
+  const isLoading = listLoading || authLoading;
   const [name, setName] = useState('');
   const openItems = items.filter((item) => !item.checked);
   const doneItems = items.filter((item) => item.checked);
@@ -74,7 +78,7 @@ export function ShoppingScreen(_props: Props) {
       <ScreenHeader title={bg.shopping.title} showBack />
 
       <View style={styles.content}>
-        {!userId ? <AppText style={{ color: palette.danger }}>{bg.shopping.signIn}</AppText> : null}
+        {!userId && !authLoading ? <AppText style={{ color: palette.danger }}>{bg.shopping.signIn}</AppText> : null}
 
         <Card>
           <View style={styles.row}>

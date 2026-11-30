@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 
 import type { MoreStackParamList } from '@/app/navigation/types';
+import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
 import { useOpenCookMode } from '@/features/cookMode/hooks/useOpenCookMode';
 import { useFavorites } from '@/features/favorites/hooks/useFavorites';
 import { NutritionStats } from '@/features/suggestions/components/NutritionStats';
@@ -56,7 +57,10 @@ function FavoriteIllustration({
 export function FavoritesScreen({ navigation }: Props) {
   const { palette } = useAppTheme();
   const qc = useQueryClient();
-  const { favorites, userId, isLoading, removeFavorite } = useFavorites();
+  const { favorites, userId, isLoading: favoritesLoading, removeFavorite } = useFavorites();
+  const { isLoading: authLoading } = useAuthSession();
+  // The favorites query stays disabled until auth resolves.
+  const isLoading = favoritesLoading || authLoading;
   const pictureQuota = useIllustrationQuota(userId);
   const openCookMode = useOpenCookMode(navigation);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -69,7 +73,7 @@ export function FavoritesScreen({ navigation }: Props) {
       <ScreenHeader title={bg.favorites.title} showBack />
 
       <View style={styles.content}>
-        {!userId ? <AppText style={{ color: palette.danger }}>{bg.favorites.signIn}</AppText> : null}
+        {!userId && !authLoading ? <AppText style={{ color: palette.danger }}>{bg.favorites.signIn}</AppText> : null}
 
         {isLoading ? (
           <Card>

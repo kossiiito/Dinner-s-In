@@ -15,13 +15,18 @@ const mockRecipe = {
   steps: ['Boil the pasta.'],
 };
 
+let mockFavorites: { favorites: (typeof mockRecipe)[]; userId: string | undefined } = {
+  favorites: [mockRecipe],
+  userId: 'user-1',
+};
+let mockAuth: { userId: string | undefined; isLoading: boolean } = { userId: 'user-1', isLoading: false };
+
 jest.mock('@/features/favorites/hooks/useFavorites', () => ({
-  useFavorites: () => ({
-    favorites: [mockRecipe],
-    userId: 'user-1',
-    isLoading: false,
-    removeFavorite: jest.fn(),
-  }),
+  useFavorites: () => ({ ...mockFavorites, isLoading: false, removeFavorite: jest.fn() }),
+}));
+
+jest.mock('@/features/auth/hooks/useAuthSession', () => ({
+  useAuthSession: () => mockAuth,
 }));
 
 jest.mock('@/features/suggestions/hooks/useIllustrationQuota', () => ({
@@ -41,17 +46,21 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ canGoBack: () => true, goBack: jest.fn() }),
 }));
 
+function renderFavorites(dispatch = jest.fn()) {
+  return renderWithTheme(
+    <QueryClientProvider client={new QueryClient()}>
+      <FavoritesScreen
+        navigation={{ dispatch, getParent: () => undefined } as never}
+        route={{ key: 'Favorites', name: 'Favorites', params: undefined } as never}
+      />
+    </QueryClientProvider>,
+  );
+}
+
 describe('FavoritesScreen cooking entry', () => {
   test('offers cook mode and no Start cooking button', async () => {
     const dispatch = jest.fn();
-    await renderWithTheme(
-      <QueryClientProvider client={new QueryClient()}>
-        <FavoritesScreen
-          navigation={{ dispatch, getParent: () => undefined } as never}
-          route={{ key: 'Favorites', name: 'Favorites', params: undefined } as never}
-        />
-      </QueryClientProvider>,
-    );
+    await renderFavorites(dispatch);
 
     expect(screen.queryByText('Start cooking')).toBeNull();
 
@@ -60,5 +69,30 @@ describe('FavoritesScreen cooking entry', () => {
     expect(dispatch).toHaveBeenCalledWith(
       expect.objectContaining({ payload: expect.objectContaining({ name: 'CookMode' }) }),
     );
+  });
+});
+
+describe('FavoritesScreen sign-in message', () => {
+  afterEach(() => {
+    mockFavorites = { favorites: [mockRecipe], userId: 'user-1' };
+    mockAuth = { userId: 'user-1', isLoading: false };
+  });
+
+  test('stays quiet and shows no empty state while the session is still loading', async () => {
+    // The favorites query is disabled until auth resolves, so it reports not loading.
+    mockFavorites = { favorites: [], userId: undefined };
+    mockAuth = { userId: undefined, isLoading: true };
+    await renderFavorites();
+
+    expect(screen.queryByText(bg.favorites.signIn)).toBeNull();
+    expect(screen.queryByText(bg.favorites.empty)).toBeNull();
+  });
+
+  test('asks to sign in once auth resolved to signed out', async () => {
+    mockFavorites = { favorites: [], userId: undefined };
+    mockAuth = { userId: undefined, isLoading: false };
+    await renderFavorites();
+
+    expect(screen.getByText(bg.favorites.signIn)).toBeTruthy();
   });
 });
