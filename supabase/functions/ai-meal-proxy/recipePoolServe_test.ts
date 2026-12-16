@@ -722,3 +722,37 @@ Deno.test('a recipe the user reported is never matched for that user again', asy
   const excluded = store.rpcs.find((call) => call.fn === 'match_pool_candidates')?.args.p_excluded_ids;
   assertEquals(excluded, [REPORTED]);
 });
+
+function mealStore(rows: Array<[string, string, string[]]>): Store {
+  clearIngredientCatalogCache();
+  const store = new Store();
+  for (const [id, title, mealTypes] of rows) {
+    store.pool.push({ ...recipe(id, title), meal_types: mealTypes });
+    store.lines.push(line(id));
+    store.match.push({ id, status: 'verified', alpha: 2, beta: 2 });
+  }
+  return store;
+}
+
+const breakfastRequest = () =>
+  request({ preferences: { diet: [], allergens: [], meal_preferences: { meal_type: ['Breakfast'] } }, keywords: [] });
+
+Deno.test('a pool serve only offers recipes tagged with the requested meal type', async () => {
+  const store = mealStore([
+    [OTHER, 'Dinner Rice', ['dinner']],
+    [RECIPE, 'Breakfast Rice', ['breakfast', 'snack']],
+  ]);
+  const body = await (await servePoolRecipe(store.client(), breakfastRequest())).json();
+  assertEquals(body.recipe?.title, 'Breakfast Rice');
+  assertEquals(store.serves.map((row) => row.recipe_id), [RECIPE]);
+});
+
+Deno.test('a pool with no recipe of the requested meal type is empty, untagged ones included', async () => {
+  const store = mealStore([
+    [RECIPE, 'Dinner Rice', ['dinner']],
+    [OTHER, 'Untagged Rice', []],
+  ]);
+  const body = await (await servePoolRecipe(store.client(), breakfastRequest())).json();
+  assertEquals(body.status, 'pool_empty');
+  assertEquals(store.serves.length, 0);
+});

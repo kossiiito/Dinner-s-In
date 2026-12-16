@@ -10,5 +10,5 @@
     }
   },
   "include": ["**/*.ts", "**/*.tsx"],
-    "exclude": ["node_modules", "supabase/functions/**/*", "scripts/gen_ingredient_seed.ts", "scripts/ingest_seed_recipes.ts"]
+    "exclude": ["node_modules", "supabase/functions/**/*", "scripts/gen_ingredient_seed.ts", "scripts/ingest_seed_recipes.ts", "scripts/eval_recipe_adherence.ts"]
 }

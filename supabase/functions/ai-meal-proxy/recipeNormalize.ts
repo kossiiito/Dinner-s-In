@@ -53,6 +53,13 @@ const HEAT_VERB =
   /\b(?:bake|baked|baking|roast|roasted|roasting|fry|fried|frying|pan-fry|pan-fried|pan fry|pan fried|saute|sauteed|sauté|sautéed)\b/i;
 const CUCUMBER = /\bcucumbers?\b/i;
 
+const CUT_WORD = /^(?:thighs?|breasts?|drumsticks?|wings?|fill?ets?|chops?|cloves?)$/;
+// Only varieties that name the food alone: "cream" or "cottage" would match unrelated words.
+const CHEESE_VARIETY =
+  /^(?:cheddar|parmesan|mozzarella|feta|gouda|ricotta|provolone|gruyere|gruyère|halloumi|jack|brie|pecorino|paneer|emmental)$/;
+// A next word that makes it another food: "chicken broth" is not the thighs.
+const OTHER_FOOD = '(?!\\s+(?:broth|stock|bouillon|soup|sauce|seasoning|powder|salt|oil)\\b)';
+
 function canonicalUnit(unit: string): string {
   const key = unit.trim().toLowerCase();
   return UNIT_ALIASES[key] ?? unit.trim();
@@ -95,10 +102,17 @@ function nameVariants(name: string): string[] {
   return Array.from(new Set(bases.flatMap((base) => countableVariants(base))));
 }
 
-function containsTerm(haystack: string, term: string): boolean {
+/** Steps say "chicken" for chicken thighs and "cheddar" for cheddar cheese. Empty otherwise. */
+function shortName(name: string): string {
+  const [food, kind] = name.trim().toLowerCase().split(/\s+/).slice(-2);
+  if (!kind) return '';
+  return CUT_WORD.test(kind) || (kind === 'cheese' && CHEESE_VARIETY.test(food)) ? food : '';
+}
+
+function containsTerm(haystack: string, term: string, notBefore = ''): boolean {
   if (!term) return false;
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i').test(haystack);
+  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])${notBefore}`, 'i').test(haystack);
 }
 
 export function normalizeIngredient(raw: unknown): NormalizedIngredient | null {
@@ -144,7 +158,11 @@ export function unusedIngredientNames(recipe: RecipeShape): string[] {
   const stepsText = recipe.steps.join('\n');
   return recipe.ingredients
     .map((item) => item.name)
-    .filter((name) => name.trim() && !nameVariants(name).some((variant) => containsTerm(stepsText, variant)));
+    .filter((name) =>
+      name.trim() &&
+      !nameVariants(name).some((variant) => containsTerm(stepsText, variant)) &&
+      !containsTerm(stepsText, shortName(name), OTHER_FOOD)
+    );
 }
 
 export function cucumberIsCookedWithHeat(steps: readonly string[]): boolean {

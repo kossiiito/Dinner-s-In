@@ -9,6 +9,7 @@ import {
 import { moderateText } from '../_shared/recipePool/openaiModeration.ts';
 import { poolQaReasons, type ModerationVerdict } from '../_shared/recipePool/poolQa.ts';
 import { recipeContentHash } from '../_shared/recipePool/recipeContentHash.ts';
+import type { MealType } from './recipePrompt.ts';
 
 // Global from the Supabase edge runtime. waitUntil returns the task promise and must not be awaited.
 declare const EdgeRuntime: {
@@ -36,8 +37,15 @@ export interface IngestFilter {
   range(from: number, to: number): PromiseLike<IngestPage>;
 }
 
+export interface IngestUpdate extends PromiseLike<IngestPage> {
+  eq(column: string, value: string): IngestUpdate;
+}
+
 export interface IngestSupabase {
-  from(table: string): { select(columns: string): IngestFilter };
+  from(table: string): {
+    select(columns: string): IngestFilter;
+    update(values: Record<string, unknown>): IngestUpdate;
+  };
   rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: { message: string } | null }>;
 }
 
@@ -64,6 +72,8 @@ export interface IngestRequest extends PrivacyFlags {
   promptVersion: string;
   dailyCap: number;
   recipe: IngestRecipe;
+  /** The meal the recipe was generated for; pool serves match on it. */
+  mealType?: MealType | null;
   catalog?: { catalog: IngredientCatalog; aliases: AliasIndex };
 }
 
@@ -169,6 +179,17 @@ export async function runRecipePoolIngest(
     p_qa_reasons: qaReasons,
   });
   if (result.error) fail();
+
+  // create_ai_pool_draft stores no meal type. Drafts are still editable; a private
+  // one is already published, matches no serve, and is left alone by the status filter.
+  if (result.data != null && input.mealType) {
+    const tagged = await client
+      .from('recipe_pool')
+      .update({ meal_types: [input.mealType] })
+      .eq('id', input.poolRecipeId)
+      .eq('status', 'draft');
+    if (tagged.error) fail();
+  }
 }
 
 export async function guardRecipePoolIngest(
@@ -267,6 +288,9 @@ function adaptIngestClient(source: object): IngestSupabase {
         select(columns) {
           return adaptFilter(asRecord(call(query, 'select', [columns])));
         },
+        update(values) {
+          return adaptUpdate(asRecord(call(query, 'update', [values])));
+        },
       };
     },
     rpc(fn, args) {
@@ -283,6 +307,13 @@ function adaptFilter(source: Record<string, unknown>): IngestFilter {
     overlaps: (column, values) => next('overlaps', [column, values]),
     order: (column, options) => next('order', [column, options]),
     range: (from, to) => asPage(call(source, 'range', [from, to])),
+  };
+}
+
+function adaptUpdate(source: Record<string, unknown>): IngestUpdate {
+  return {
+    eq: (column, value) => adaptUpdate(asRecord(call(source, 'eq', [column, value]))),
+    then: (onfulfilled, onrejected) => asPage(source).then(onfulfilled, onrejected),
   };
 }
 

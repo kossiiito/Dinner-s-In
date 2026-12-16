@@ -33,6 +33,14 @@ The user can report a pool recipe for one of these reasons: `allergen`, `unsafe`
 - Suppression happens when the report is recorded (`record_recipe_interaction`). A row lock on the recipe serializes concurrent reporters. The 15-minute stats cron applies the same rule as a backstop.
 - Suppressed recipes leave matching at once. Only a manual review can move a recipe from `suppressed` back to `probation` or `verified`.
 
+## Meal type
+
+A serve only offers recipes whose `meal_types` include the meal the user picked. An untagged recipe matches no picked meal, so the user gets `pool_empty` and can generate with AI instead.
+
+- AI drafts are tagged with the requested meal at ingest, except "Only what I have" drafts, where the pantry can force another meal. Drafts stored before this have no tag and are not served to a meal request; seed recipes without `meal_types` are not either.
+- The match RPC cannot filter by meal type, so a meal request asks it for 150 candidates and filters in the Edge Function. If the pool outgrows that, move the filter into `match_pool_candidates`.
+- Not filtered by the pool: cuisine, difficulty and servings. A pool recipe keeps its own serving count.
+
 ## Release
 
 1. Push migrations `20261125130000_pool_serve_meal_quota` and `20261125140000_pool_report_suppression`.

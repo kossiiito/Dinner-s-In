@@ -13,6 +13,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 import { isTimeoutError, newRequestId } from '../_shared/errorResponse.ts';
+import { toAppUnit } from './appUnits.ts';
 import { classifyNonCookingBeverage } from './nonCookingBeverages.ts';
 import { applyPackSize } from './packSize.ts';
 import { base64TooLarge, readCappedBytes, readerFromRequest } from './receiptBody.ts';
@@ -273,13 +274,16 @@ function normalizeItem(raw: unknown, purchaseDate: Date): PreviewItem | null {
     reminderDays = null;
   }
 
-  const unit = typeof r.unit === 'string' && r.unit.trim() ? r.unit.trim() : null;
-  const quantity = applyPackSize({
-    printedName: typeof r.printed_name === 'string' && r.printed_name.trim() ? r.printed_name : name,
-    lineMultiplier: r.line_multiplier,
-    quantity: typeof r.quantity === 'number' && Number.isFinite(r.quantity) ? r.quantity : null,
-    unit,
-  });
+  const printedUnit = typeof r.unit === 'string' && r.unit.trim() ? r.unit.trim() : null;
+  const { quantity, unit } = toAppUnit(
+    applyPackSize({
+      printedName: typeof r.printed_name === 'string' && r.printed_name.trim() ? r.printed_name : name,
+      lineMultiplier: r.line_multiplier,
+      quantity: typeof r.quantity === 'number' && Number.isFinite(r.quantity) ? r.quantity : null,
+      unit: printedUnit,
+    }),
+    printedUnit,
+  );
 
   const estimated_expires_at =
     estimatedDays != null ? toDateOnly(new Date(addDaysIso(purchaseDate, estimatedDays))) : null;
@@ -357,28 +361,42 @@ function normalizePreview(json: unknown): PreviewResponse | null {
   };
 }
 
-const SYSTEM_PROMPT = `You extract grocery line items from a store receipt. The input may be a photo of a paper receipt OR a digital/exported receipt (image or PDF) — for example a Bulgarian Kaufland self-checkout or app receipt.
+const SYSTEM_PROMPT = `You extract grocery line items from a store receipt. The input may be a photo of a paper receipt OR a digital/exported receipt (image or PDF), from the US, the UK, Bulgaria or elsewhere.
 Respond with JSON only. Never invent printed expiry dates — assign category-based freshness estimates only.
 Normalize product names to short pantry-friendly English (e.g. "Organic Whole Milk 1L" → "Milk"), but never guess a different product than what is printed (see rules below).
+
+QUANTITY LINES (any store) — a line that holds only a count or weight and a price is never an item of its own. It may be printed BELOW or ABOVE its product (Kroger and other US chains often print it above): pair them by the layout that is consistent across the whole receipt. Check with the prices: count (or weight) × unit price equals the line total of the product it belongs to.
+- "2 @ 1.25", "4 x £1.40", "4 AT 1 FOR 0.68", "5EA @ $0.23/EA", "2 QTY" → quantity = the first number, unit "pcs". The other numbers are prices.
+- "2.31 lb @ 0.58 /lb", "1.13 LB @ $11.99/LB", "0.915 kg @ £0.99/kg" → quantity = the weight, unit = "lb" or "kg" exactly as printed.
+- Pack counts such as "18CT", "12PK", "6PK", "X6", "4X440ML", "DOZEN" → number of pieces, unit "pcs", multiplied by the number of packs.
+- A container size (GAL, HALF GAL, 4PT, 2.27L, 16OZ, 500G) is not a count: quantity = number of containers, unit "pcs".
+
+NOT ITEMS — never output these:
+- Discounts, coupons and savings (negative amounts, "MFR CPN", "KROGER SAVINGS", "Clubcard Price", "Nectar Price Saving", "Instant Savings").
+- VOIDED or refunded products: a line marked VOID / VOIDED ENTRY, or repeated with the same price as a negative amount, cancels one earlier purchase of that product. Output neither the void line nor the cancelled purchase.
+- Subtotal, tax, total, payment, change, loyalty points, item counts, bag charges and bottle deposits (CRV).
+- Non-food goods: paper towels, toilet paper, detergent, cleaning supplies, toiletries, cosmetics, medicine, pet food.
+
+NAMES — US and UK receipts abbreviate heavily ("BNLS SKNLS CHK BRST" → "Boneless Skinless Chicken Breast", "ORG BB SPNCH" → "Organic Baby Spinach"). Expand abbreviations and drop store-brand codes (GV, KS, KRO, JS). When unsure, keep the printed word rather than swapping in a different product.
+
+DATES — US receipts print MM/DD/YY; UK, Bulgarian and other European receipts print DD/MM/YY or DD.MM.YYYY. Decide from the store's country and convert to YYYY-MM-DD.
 
 CRITICAL — Bulgarian Kaufland receipt layout:
 Each product usually has its name on one line, with quantity/weight details on the line directly below (or beside) it. Read these carefully:
 - A line shaped like "X,XXX KG" (comma decimal separator, e.g. "8,010 KG") is the WEIGHT of the product named directly above/beside it. Use it as quantity with unit "kg". It is NOT a separate product — never output it as its own item.
 - A line shaped like "N * X,XX" (e.g. "2 * 1,78", "5 * 0,45", "3 * 1,27") means quantity N at unit price X,XX, and belongs ONLY to the single product name line directly above it. Use quantity = N, unit = "pcs". The number after "*" is a unit price, NOT the quantity. It is NOT a separate product — never output it as its own item.
-- If a product name has no weight or "N * price" line under it, assume quantity = 1, unit = "pcs" (unless the name states a pack size, see below).
-- PACK SIZE: a piece count written inside the product name ("15бр", "10 бр", "6x", "x10") is the number of pieces in ONE pack. Quantity = pack size × number of packs, unit = "pcs". The number of packs is the N of the "N * price" line, or a "*N" / "x N" written after the pack size in the name (there it is a multiplier, not a price), otherwise 1. Examples: "Яйца L 15бр*3" → 45 pcs; "Яйца L 10бр" → 10 pcs; "Яйца L 10бр" with "2 * 3,49" under it → 20 pcs. Sizes in g/kg/ml/l are not piece counts.
+- If a product name has no weight or quantity line, assume quantity = 1, unit = "pcs" (unless the name states a pack size, see below).
+- PACK SIZE: a piece count written inside the product name ("15бр", "10 бр", "6x", "x10") is the number of pieces in ONE pack. Quantity = pack size × number of packs, unit = "pcs". The number of packs is the N of the "N * price" line, or a "*N" / "x N" written after the pack size in the name (there it is a multiplier, not a price), otherwise 1. Examples: "Яйца L 15бр*3" → 45 pcs; "Яйца L 10бр" → 10 pcs; "Яйца L 10бр" with "2 * 3,49" under it → 20 pcs. Sizes in g/kg/ml/l are not piece counts. "бр" means pieces: "3бр" is 3 pieces, its "б" is never the digit 6.
 - For every item set "printed_name" to the product line exactly as printed (original language, including any pack size and "*N"), and "line_multiplier" to the number of packs/units bought as defined above (1 if none).
 - A single trailing letter after a price, such as "Б" or "А", is a Bulgarian VAT-rate marker, not a product — ignore it.
 - Skip entirely: store name/address/phone, "Кауфланд"/"Kaufland" header block, VAT/ЕИК/УНП/receipt-id numbers, date-time line, column headers like "Цена EUR", subtotal/total lines ("Обща сума", "Сума", "Наличен", "Ресто", "Карта", "В брой"), barcodes, and returnable container/bottle-deposit lines (e.g. "Кутия РЕТ").
-- Currency on these receipts is EUR.
 - If the exact same product name appears on more than one separate line (e.g. two "Диня кг" lines with two different weights), treat it as ONE pantry item and SUM the quantities — do not list duplicates.
-- Dates are printed as DD.MM.YYYY — convert to YYYY-MM-DD for purchase_date.
 
 CRITICAL — read Cyrillic product names literally; never substitute a different, visually-similar grocery item:
 - "Диня" ALWAYS means WATERMELON. Never read or translate it as eggplant ("патладжан") or any other vegetable, regardless of image quality.
 - Common terms for reference: "Домати" = tomatoes, "Краставици" = cucumbers, "Лимони" = lemons, "Ябълки" = apples, "Банани" = bananas, "Маслини" = olives, "Извара" = cottage cheese/quark, "Яйца" = eggs, "Сьомга" = salmon, "Пастърма" = cured meat, "Мляно месо" = ground meat, "Пиле"/"Пилешко" = chicken, "Чипс" = chips, "Бирени пръчици" = beer sticks (pretzel snack), "Краставички" = small cucumbers.
 - If text is blurry, small, or partially cut off, transcribe your best literal reading of what is actually printed. Do NOT guess a different, more "common" product just because it seems more likely — an unclear name is better than a wrong one.
-- Scan the ENTIRE receipt top to bottom; do not stop early or skip lines just because the list is long. A typical Kaufland receipt has 15-40 line items.
+- Scan the ENTIRE receipt top to bottom; do not stop early or skip lines just because the list is long. A receipt often has 15-40 line items.
 
 JSON shape:
 {
@@ -399,12 +417,11 @@ JSON shape:
 Rules:
 - dairy/meat/produce/bakery → reminder_type "use_soon", estimated_days_fresh set, remind before spoilage.
 - pantry_staple/frozen/beverage (shelf-stable) → estimated_days_fresh null, reminder_type "forgotten_check", remind in 2–4 weeks.
-- Skip fees, taxes, bags, bottle deposits, totals — these are not items.
 - Still extract water, soda, energy drinks, iced tea, bottled coffee drinks, beer, wine, spirits, cider, kombucha, sports drinks, tonic and mixers as items (usually category "beverage"). Do not omit them — a later filter flags them as skipped for the pantry. Do extract milk, cream, kefir, ayran, yogurt drinks, lemon juice and vinegar as normal cooking items.
 - If purchase_date not visible, use null.`;
 
 const USER_INSTRUCTION =
-  'Extract every grocery line item from this receipt (photo or digital/PDF export). Follow the quantity/weight-line and Cyrillic-name rules exactly.';
+  'Extract every grocery line item from this receipt (photo or digital/PDF export). Follow the quantity-line, not-an-item and name rules exactly.';
 
 function buildUserContent(fileBase64: string, mimeType: string): unknown[] {
   if (mimeType === 'application/pdf') {

@@ -84,3 +84,30 @@ Deno.test('strip unused ingredients and keep the recipe when every item is unuse
   };
   assertEquals(stripUnusedIngredients(empty), empty);
 });
+
+Deno.test('a cut or a cheese counts as used when the steps name the food itself', () => {
+  const recipe = {
+    ingredients: [
+      { name: 'Chicken thighs' },
+      { name: 'Boneless skinless chicken breasts' },
+      { name: 'Cheddar cheese' },
+      { name: 'Garlic cloves' },
+    ],
+    steps: ['Sear the chicken, then add the garlic.', 'Top with the grated cheddar.'],
+  };
+  assertEquals(findCulinaryViolations(recipe), []);
+  assertEquals(stripUnusedIngredients(recipe), recipe);
+});
+
+Deno.test('a different food that shares the first word does not count as use', () => {
+  for (const [name, step] of [
+    ['Chicken thighs', 'Pour in the chicken broth.'],
+    ['Chicken breast', 'Stir in the chicken stock.'],
+    ['Garlic cloves', 'Season with garlic powder.'],
+    ['Cream cheese', 'Serve with ice cream.'],
+    ['Cottage cheese', 'Bake the cottage pie.'],
+    ['Cheddar cheese', 'Cook the rice.'],
+  ]) {
+    assertEquals(findCulinaryViolations({ ingredients: [{ name }], steps: [step] }), [`unused ingredient: ${name}`]);
+  }
+});

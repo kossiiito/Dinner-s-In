@@ -15,6 +15,7 @@ import {
   type IngestPage,
   type IngestRequest,
   type IngestSupabase,
+  type IngestUpdate,
 } from './recipePoolIngest.ts';
 
 const slug = (value: string): IngredientSlug => value as IngredientSlug;
@@ -59,6 +60,8 @@ class Memory {
   prior: Record<string, unknown>[] = [];
   priorError: { message: string } | null = null;
   priorFilters: Array<[string, unknown]> = [];
+  updates: Array<{ table: string; values: Record<string, unknown>; filters: Array<[string, unknown]> }> = [];
+  updateError: { message: string } | null = null;
 
   client(): IngestSupabase {
     const memory = this;
@@ -67,6 +70,19 @@ class Memory {
         return {
           select(): IngestFilter {
             return new Chain(memory, table);
+          },
+          update(values: Record<string, unknown>) {
+            const update = { table, values, filters: [] as Array<[string, unknown]> };
+            memory.updates.push(update);
+            const chain: IngestUpdate = {
+              eq(column, value) {
+                update.filters.push([column, value]);
+                return chain;
+              },
+              then: (onfulfilled, onrejected) =>
+                Promise.resolve({ data: null, error: memory.updateError }).then(onfulfilled, onrejected),
+            };
+            return chain;
           },
         };
       },
@@ -302,4 +318,31 @@ Deno.test('schedule throws when the edge runtime is missing', () => {
     threw = true;
   }
   assertEquals(threw, true);
+});
+
+Deno.test('a new draft is tagged with the meal type it was generated for', async () => {
+  const memory = new Memory();
+  await runRecipePoolIngest(memory.client(), request({ mealType: 'breakfast' }), deps());
+  assertEquals(memory.updates, [{
+    table: 'recipe_pool',
+    values: { meal_types: ['breakfast'] },
+    filters: [['id', POOL_ID], ['status', 'draft']],
+  }]);
+});
+
+Deno.test('no meal type, or a capped draft, tags nothing', async () => {
+  const untyped = new Memory();
+  await runRecipePoolIngest(untyped.client(), request(), deps());
+  assertEquals(untyped.updates, []);
+
+  const capped = new Memory();
+  capped.rpcResult = { data: null, error: null };
+  await runRecipePoolIngest(capped.client(), request({ mealType: 'dinner' }), deps());
+  assertEquals(capped.updates, []);
+});
+
+Deno.test('a failed meal type tag fails the ingest', async () => {
+  const memory = new Memory();
+  memory.updateError = { message: 'boom' };
+  await assertRejects(() => runRecipePoolIngest(memory.client(), request({ mealType: 'lunch' }), deps()));
 });

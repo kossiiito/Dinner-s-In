@@ -2,6 +2,7 @@ import { loadIngredientCatalog, type IngredientCatalogClient } from '../_shared/
 import { textAllergenScan, type MapperDeps } from '../_shared/recipePool/ingredientMapper.ts';
 import { mapPantryNames, type PantryMapping } from '../_shared/recipePool/pantryMapping.ts';
 import {
+  CONFIG as RANK_CONFIG,
   scoreCandidates,
   seededRng,
   type QualityDraw,
@@ -21,6 +22,7 @@ import {
   type UsDisplayHint,
 } from '../_shared/recipePool/recipePool.types.ts';
 import { recipeAllergenTextFields } from './recipeAllergenText.ts';
+import { requestedMealType } from './recipePrompt.ts';
 import { findAllergenViolations } from './safePantry.ts';
 import {
   daysUntilExpiry,
@@ -35,7 +37,7 @@ const MMR_LAMBDA = 0.3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PAGE_SIZE = 1000;
 const RECIPE_COLUMNS =
-  'id, status, is_private, title, servings, total_minutes, steps, nutrition_per_100g, image_path, core_family_slugs, allergen_groups';
+  'id, status, is_private, title, servings, total_minutes, steps, nutrition_per_100g, image_path, core_family_slugs, allergen_groups, meal_types';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const POOL_IMAGE = /^pool\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.jpg$/;
 const METRIC_UNITS = new Set<MetricUnit>(['g', 'ml', 'piece']);
@@ -144,6 +146,7 @@ interface RecipeRecord {
   nutrition: unknown;
   imagePath: string | null;
   coreFamilySlugs: string[];
+  mealTypes: string[];
 }
 
 interface IngredientLine {
@@ -287,6 +290,7 @@ async function serveChecked(client: PoolServeClient, input: PoolServeInput): Pro
   if (blocked == null) return json(200, { status: 'pool_empty', sessionId: session.id, reason: 'no_safe_candidates' });
 
   const excluded = await excludedRecipeIds(client, input.userId, session.servedRecipeIds, now);
+  const mealType = requestedMealType(input.preferences);
   const matched = await matchCandidates(client, {
     families,
     mode: input.pantryMode,
@@ -295,6 +299,8 @@ async function serveChecked(client: PoolServeClient, input: PoolServeInput): Pro
     excluded,
     includeProbation: explorationEligible,
     maxMinutes: strictestMaxMinutes(cookingTimes(input.preferences)),
+    // The RPC cannot filter by meal type, so ask for more and filter below.
+    limit: mealType ? RANK_CONFIG.candidateLimitDefault : 30,
   });
   if (matched.length === 0) {
     const reason = families.length === 0 ? 'pantry_too_small' : 'no_safe_candidates';
@@ -310,6 +316,8 @@ async function serveChecked(client: PoolServeClient, input: PoolServeInput): Pro
     const recipe = recipes.get(row.id);
     const recipeLines = lines.get(row.id) ?? [];
     if (!recipe || recipe.isPrivate || recipeLines.length === 0) continue;
+    // An untagged recipe could be any meal, so it does not satisfy a picked one.
+    if (mealType && !recipe.mealTypes.includes(mealType)) continue;
     familyMap.set(row.id, recipe.coreFamilySlugs);
     candidates.push({
       id: row.id as RecipePoolId,
@@ -558,6 +566,7 @@ async function matchCandidates(
     excluded: readonly string[];
     includeProbation: boolean;
     maxMinutes: number | null;
+    limit: number;
   },
 ): Promise<Array<{ id: string; status: 'probation' | 'verified'; alpha: number; beta: number }>> {
   const page = await client.rpc('match_pool_candidates', {
@@ -568,7 +577,7 @@ async function matchCandidates(
     p_excluded_ids: [...args.excluded],
     p_include_probation: args.includeProbation,
     p_max_minutes: args.maxMinutes,
-    p_limit: 30,
+    p_limit: args.limit,
   });
   if (page.error || !Array.isArray(page.data)) throw new Error('pool_serve_failed');
   return page.data.map((row) => parseMatch(asRecord(row)));
@@ -839,6 +848,7 @@ function parseRecipe(row: Record<string, unknown>, allowClosed = false): RecipeR
     nutrition: row.nutrition_per_100g ?? null,
     imagePath: typeof row.image_path === 'string' ? row.image_path : null,
     coreFamilySlugs: stringList(row.core_family_slugs),
+    mealTypes: stringList(row.meal_types),
   };
 }
 
