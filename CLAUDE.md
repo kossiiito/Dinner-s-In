@@ -2,12 +2,11 @@
 
 ## Project overview
 
-This repo has two surfaces. Keep their rules apart.
+The mobile app and its backend.
 
 | Surface | Paths |
 |---|---|
 | Mobile app: Dinner's In / MealBuddy (Expo + Supabase) | `src/`, `supabase/`, `assets/`, `app.json`, `eas.json`, `scripts/gen_ingredient_seed.ts`, `scripts/ingest_seed_recipes.ts`, `scripts/sql/` |
-| Promo video pipeline (Remotion, Blender, Python compositors) | `ad-studio/`, `advertising/`, `ad-media/`, `scripts/make_social_ad.py`, `scripts/make_6pm_pulse.py` |
 
 `web-home/` and `web-home-preview/` are separate Vite landing pages. `graphify-out/GRAPH_REPORT.md` is a generated code map.
 
@@ -57,7 +56,6 @@ This repo has two surfaces. Keep their rules apart.
 
 - Creating git commits or pushing.
 - External deployments: `supabase db push`, function deploys, EAS builds, or secret changes. Use the `supabase-release` skill when one is requested.
-- Full video renders. See `.claude/rules/promo-video.md`.
 
 ## Routing index
 
@@ -69,7 +67,6 @@ Rules in `.claude/rules/` load only when Claude works on files that match their 
 | `rules/ui-ux-standards.md` | `src/**/*.tsx` | Copy, 4px scale, `AppText`, `PrimaryButton`, `Skeleton`, NativeWind not wired |
 | `rules/state-and-data.md` | `src/**/*.{ts,tsx}` | Zustand vs React Query ownership, persistence, account isolation |
 | `rules/supabase-security.md` | `supabase/**`, `src/shared/api/**`, auth/family/nutrition/preferences features | Secrets, RLS, migrations, Edge Functions |
-| `rules/promo-video.md` | `ad-studio/**`, `advertising/**`, `ad-media/**`, `scripts/make_*.py` | Still-frame verification, motion standards, grocery data consistency |
 
 | Skill | Use when |
 |---|---|

@@ -1,75 +1,74 @@
-# MealBuddy — Monorepo App (Expo + Supabase)
+# Dinner's In
 
-Cross-platform cooking assistant scaffold: **Expo SDK 54**, TypeScript, **React Navigation** (stack + tabs), **Zustand** (local/persisted), **TanStack React Query** (server hooks pattern), **Supabase** client stub, premium **dark/light** theme.
+A mobile cooking assistant that answers "what's for dinner?" with the food you already have. Scan a grocery receipt, keep track of your pantry, and get recipes that fit your diet, your time and the people at your table.
 
-## Prerequisites
+**Status:** version 1.0 is being tested on TestFlight before its App Store release. A TestFlight invite is available on request.
 
-- Node 20+ (LTS recommended)
-- `npm` (ships with Node)
-- For iOS simulators: macOS + Xcode (or Expo Go on device)
-- For Android: Android Studio / device with USB debugging
+## What it does
 
-## Quick start
+- Reads a photo or PDF of a grocery receipt and fills the pantry after you confirm the items.
+- Generates recipes from the pantry by meal type, time, difficulty and cuisine.
+- Checks recipes against the user's allergies, diet and dislikes.
+- Walks through a recipe step by step with timers, then removes the used ingredients from the pantry.
+- Household profiles and shared dinners, shopping list, favorites, optional nutrition log.
+- Free tier with ads and quotas, Premium subscription through the App Store and Google Play.
+
+## Stack
+
+| Layer | Choice |
+|---|---|
+| App | Expo SDK 58, React Native 0.88, React 19, strict TypeScript |
+| Navigation and state | React Navigation 7, Zustand for local state, TanStack Query for server data |
+| Backend | Supabase: Postgres with row level security, Auth, Storage, Edge Functions (Deno) |
+| AI | OpenAI, called only from Edge Functions |
+| Services | RevenueCat (billing), AdMob with consent handling, Sentry |
+
+## Engineering notes
+
+- **No secrets in the app.** AI keys and webhook secrets live in Edge Functions.
+- **Quotas are enforced on the server.** Usage is reserved in the database before a paid AI call, so parallel requests cannot go over the limit.
+- **Row level security** is enabled on the tables created by the migrations.
+- **AI output is not trusted.** Recipes are normalized and checked for allergens before they reach the user. This is a help to the user, not a safety guarantee.
+- **Prompts are measured.** `scripts/eval_recipe_adherence.ts` checks real model output against the requested meal type, diet and time.
+- **Privacy.** Receipt images are not stored, usage statistics are opt-in, and accounts can be deleted from inside the app.
+
+## Tests
+
+About 550 Jest tests for the app, 300 Deno tests for the Edge Functions and 15 pgTAP suites for the database.
 
 ```bash
-cd c:\appdev
-cp .env.example .env   # fill EXPO_PUBLIC_SUPABASE_* when ready
+npm run typecheck
+npm test
+```
+
+## How it was built
+
+Built by one developer working with AI coding agents. The agents follow written project rules (`CLAUDE.md` and `.claude/rules/`): small changes, a failing test before new logic, verification before delivery, and a review after risky changes. The commit history shows how the product grew.
+
+## Layout
+
+```
+src/app/         app shell, navigation, providers
+src/features/    one folder per feature (pantry, receipt, suggestions, cookMode, family, ...)
+src/shared/      UI kit, API clients, theme, storage
+supabase/
+  migrations/    Postgres schema, RLS, database functions
+  functions/     Edge Functions: recipes, receipts, billing webhook, account deletion
+  tests/         pgTAP
+```
+
+## Running it
+
+You need your own Supabase project.
+
+```bash
+cp .env.example .env    # fill in the EXPO_PUBLIC_SUPABASE_* values
 npm install
 npm run start
 ```
 
-Press `a` / `i` for Android / iOS after Metro boots.
+Ads, purchases and some other native modules need a development build rather than Expo Go.
 
-## Scripts
+## Rights
 
-| Command | Purpose |
-|---------|---------|
-| `npm run start` | Expo dev server |
-| `npm run android` | Start on Android |
-| `npm run ios` | Start on iOS (macOS) |
-| `npm run web` | Web experiment (not primary target) |
-| `npm run typecheck` | `tsc --noEmit` |
-
-## Environment variables
-
-See `.env.example`. **Never** commit real keys. Mobile ships only `EXPO_PUBLIC_*` values.
-
-## Supabase (optional local)
-
-1. Install [Supabase CLI](https://supabase.com/docs/guides/cli).  
-2. From repo root: `supabase link` (remote) **or** `supabase start` (Docker local).  
-3. Apply SQL: `supabase db push` / `supabase migration up` (per CLI version).  
-4. Edge Functions deploy: `supabase functions deploy ai-meal-proxy` (after wiring secrets).
-
-Initial schema: `supabase/migrations/20250514000000_initial_schema.sql`.
-
-## Product / engineering spec
-
-Single source of truth for investors + eng: `docs/PRODUCT_AND_ENGINEERING.md` (25 sections: architecture, AI, pricing, ads, compliance, roadmap).
-
-## Billing & ads notes
-
-- Billing interfaces: `src/services/billing/` (RevenueCat-shaped stub).  
-- AdMob (`expo-ads-admob`) requires a **dev client / EAS build** for full native ads — see product doc §14 before adding the dependency to keep Expo Go compatibility predictable.
-
-## Folder layout
-
-```
-src/
-  app/                 # App shell, navigation, providers
-  features/            # auth, pantry, suggestions, planner, shopping, favorites, settings, onboarding, home
-  shared/              # ui, api, analytics, storage, theme
-  services/            # billing, future integrations
-supabase/
-  migrations/          # Postgres schema + RLS
-  functions/ai-meal-proxy/  # Edge stub for OpenAI proxy + metering
-```
-
-## Compliance reminders
-
-Linked copy + checklist live in **Settings** screen and the product doc (COPPA, nutrition disclaimer, Sign in with Apple parity, restore purchases).
-
-## Troubleshooting
-
-- If Metro cannot resolve `@/*` imports, ensure `tsconfig.json` paths match this repo and restart Metro with cache clear: `npx expo start -c`.
-- Run `npm run typecheck` before shipping a release candidate.
+Source is published for review. All rights reserved.
