@@ -1,0 +1,89 @@
+# EAS reads this file INSTEAD of every .gitignore, so it must repeat the root
+# .gitignore rules (secrets included). Add new ignore rules in both places.
+
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.keystore
+google-services.json
+GoogleService-Info.plist
+service-account*.json
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# Jest coverage
+coverage/
+
+# generated native folders
+/ios
+/android
+
+# secrets
+.env
+.env.production
+.env.preview
+
+# IDE
+.idea/
+
+# Supabase CLI temp
+supabase/.temp/
+
+# local seed ingest reports
+scripts/out/
+
+# promo video render artifacts (videos, stills, QA sheets, logs are never committed)
+*.mp4
+*.mov
+render.log
+qa_sheet*.jpg
+advertising/animation/*.log
+advertising/animation/frames/
+advertising/animation/stills/
+advertising/rendering/previews/
+advertising/rendering/style_frames/
+ad-media/out/
+ad-studio/out/
+__pycache__/
+*.pyc
+
+# Not part of the app build
+/ad-studio/
+/advertising/
+/ad-media/
+/graphify-out/
+/web-home/
+/web-home-preview/
+/supabase/.branches/

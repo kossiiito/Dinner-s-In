@@ -1,4 +1,4 @@
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -6,12 +6,13 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 import React, { useCallback, useEffect, useState } from 'react';
 
-import { StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 
 
 import type { RootStackParamList } from '@/app/navigation/types';
 
+import { useRestorePurchases } from '@/features/settings/hooks/useRestorePurchases';
 import { showBillingIdentityDialog } from '@/features/settings/showBillingIdentityDialog';
 
 import { getBillingService } from '@/services/billing';
@@ -19,6 +20,7 @@ import { getBillingService } from '@/services/billing';
 import { BillingIdentityError } from '@/services/billing/types';
 
 import { track } from '@/shared/analytics/analytics';
+import { env } from '@/shared/api/env';
 import { PLAN_LIMITS } from '@/shared/constants/planLimits';
 
 import { getFallbackSubscriptionPrices, type SubscriptionDisplayPrices } from '@/shared/billing/displayPricing';
@@ -46,6 +48,7 @@ import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
 
 import { Skeleton } from '@/shared/ui/Skeleton';
+import { openHttps } from '@/shared/utils/openHttps';
 
 
 
@@ -137,6 +140,7 @@ export function PaywallScreen(_props: Props) {
   const [loadError, setLoadError] = useState<unknown>(null);
 
   const [prices, setPrices] = useState<SubscriptionDisplayPrices>(getFallbackSubscriptionPrices());
+  const { restoring, restore } = useRestorePurchases(setTier);
 
 
 
@@ -202,6 +206,10 @@ export function PaywallScreen(_props: Props) {
   };
 
   const introLine = monthlyIntroLine(prices);
+  const legalLinks = [
+    { label: bg.paywall.terms, url: env.termsUrl },
+    { label: bg.paywall.privacy, url: env.privacyUrl },
+  ].filter((link) => link.url);
 
 
 
@@ -233,13 +241,19 @@ export function PaywallScreen(_props: Props) {
 
             <AppText style={[styles.heroSub, { color: palette.onGradient }]}>
 
-              {bg.paywall.subtitle} {tier === 'premium' ? bg.paywall.premium : bg.paywall.free}
+              {tier === 'premium' ? bg.paywall.subtitlePremium : `${bg.paywall.subtitle} ${bg.paywall.free}`}
 
             </AppText>
 
             {tier === 'premium' ? (
 
-              <Badge label={`⭐ ${bg.paywall.premiumActive}`} variant="premium" />
+              // Inverted on purpose: the shared premium Badge is unreadable on this gradient.
+              <View style={[styles.activePill, { backgroundColor: palette.onGradient }]}>
+                <Ionicons name="checkmark" size={16} color={palette.heroGradientStart} />
+                <AppText variant="label" style={{ color: palette.heroGradientStart }}>
+                  {bg.paywall.premiumActive}
+                </AppText>
+              </View>
 
             ) : null}
 
@@ -339,7 +353,7 @@ export function PaywallScreen(_props: Props) {
 
             loading={busy === 'yearly'}
 
-            disabled={tier === 'premium'}
+            disabled={tier === 'premium' || restoring}
 
             style={{ marginTop: spacing.md }}
 
@@ -371,13 +385,37 @@ export function PaywallScreen(_props: Props) {
 
             loading={busy === 'monthly'}
 
-            disabled={tier === 'premium'}
+            disabled={tier === 'premium' || restoring}
 
             style={{ marginTop: spacing.md }}
 
           />
 
         </Card>
+
+        <AppText testID="paywall-disclosure" variant="caption" style={styles.disclosure}>
+          {Platform.OS === 'ios' ? bg.paywall.disclosureIos : bg.paywall.disclosureAndroid}
+        </AppText>
+
+        <PrimaryButton
+          title={restoring ? bg.paywall.restoring : bg.paywall.restore}
+          variant="ghost"
+          onPress={() => void restore()}
+          disabled={restoring || busy !== null}
+        />
+
+        <View style={styles.legalRow}>
+          {legalLinks.map((link) => (
+            <Pressable
+              key={link.label}
+              accessibilityRole="link"
+              onPress={() => openHttps(link.url)}
+              style={styles.legalLink}
+            >
+              <AppText variant="label">{link.label}</AppText>
+            </Pressable>
+          ))}
+        </View>
 
       </View>
 
@@ -401,6 +439,15 @@ const styles = StyleSheet.create({
 
   heroSub: { ...typography.caption, opacity: 0.9, textAlign: 'center' },
 
+  activePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.pill,
+  },
+
   compareHeader: { flexDirection: 'row', marginBottom: spacing.sm },
 
   compareRow: {
@@ -414,5 +461,9 @@ const styles = StyleSheet.create({
   },
 
   col: { width: 72, textAlign: 'center' },
+
+  disclosure: { textAlign: 'center' },
+  legalRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: spacing.md },
+  legalLink: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: spacing.sm },
 
 });

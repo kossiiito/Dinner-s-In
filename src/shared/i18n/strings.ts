@@ -352,6 +352,7 @@ export const bg = {
   paywall: {
     title: 'Premium',
     subtitle: 'Higher quotas — not unlimited. Current plan:',
+    subtitlePremium: 'Higher quotas — not unlimited.',
     monthlyPrefix: 'Monthly',
     monthlyDesc: '600 recipe ideas/mo, 60 receipt scans/mo, no ads.',
     yearlyPrefix: 'Yearly',
@@ -363,6 +364,12 @@ export const bg = {
     subscribeYearly: 'Subscribe yearly',
     restore: 'Restore purchases',
     restoring: 'Restoring…',
+    disclosureIos:
+      'Payment is charged to your Apple Account when you confirm the purchase, or when a free trial ends. The subscription renews automatically unless cancelled at least 24 hours before the current period ends. Manage or cancel it in your Apple Account subscription settings.',
+    disclosureAndroid:
+      'Payment is charged to your Google Play account when you confirm the purchase, or when a free trial ends. The subscription renews automatically unless cancelled at least 24 hours before the current period ends. Manage or cancel it in your Google Play subscription settings.',
+    terms: 'Terms of Use',
+    privacy: 'Privacy Policy',
     processing: 'Processing…',
     free: 'Free',
     premium: 'Premium',
@@ -459,7 +466,9 @@ export const bg = {
     deleteModalTitle: 'Delete your Dinner\'s In account?',
     deleteModalBody:
       'This is permanent and cannot be undone. We will delete your account and all of its data: pantry, favourites, shopping list, receipt scans, nutrition profile and history, family profiles and dinner shares.',
-    deleteModalSubscriptionWarning:
+    deleteModalSubscriptionWarningIos:
+      'Deleting your account does NOT cancel an active App Store subscription. You must cancel it yourself on your iPhone or iPad (Settings → your name → Subscriptions → Dinner\'s In), otherwise you will keep being charged.',
+    deleteModalSubscriptionWarningAndroid:
       'Deleting your account does NOT cancel an active Google Play subscription. You must cancel it yourself in the Play Store (Payments & subscriptions → Subscriptions → Dinner\'s In), otherwise you will keep being charged.',
     deleteModalConfirmLabel: 'Type DELETE to confirm',
     deleteModalConfirmWord: 'DELETE',
@@ -468,6 +477,17 @@ export const bg = {
     deleteModalCancel: 'Keep my account',
     deleteModalConfirm: 'Delete permanently',
     deleteModalDeleting: 'Deleting…',
+    deleteModalConfirmAnyway: 'Delete anyway',
+    deleteAppleReauthNote:
+      'You will be asked to sign in with Apple once more, so we can disconnect it from your account.',
+    deleteAppleUnavailable:
+      'We could not disconnect Sign in with Apple. You can still delete your account and remove the connection yourself.',
+    deleteAppleOtherAccount: 'That is not the Apple Account used for this account. Nothing was deleted.',
+    appleStillConnectedTitle: 'Remove Sign in with Apple',
+    appleStillConnected:
+      'Your account was deleted, but Dinner\'s In may still be connected to your Apple Account.',
+    appleRevokeSteps:
+      'On your iPhone: Settings → your name → Sign in with Apple → Dinner\'s In → Delete. On the web: account.apple.com → Sign-In & Security → Sign in with Apple.',
     deleteSignedOutOnly: 'Sign in first to delete your account.',
     deleteFailed: 'We could not delete your account. Nothing was changed — please try again.',
   },

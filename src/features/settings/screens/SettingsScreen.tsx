@@ -191,7 +191,14 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
 
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [spiceRackOpen, setSpiceRackOpen] = useState(false);
-  const { deleteAccount, isDeleting, error: deleteError, clearError } = useDeleteAccount();
+  const {
+    deleteAccount,
+    isDeleting,
+    error: deleteError,
+    hasApple,
+    appleUnavailable,
+    clearError,
+  } = useDeleteAccount();
 
   const [contactFailed, setContactFailed] = useState(false);
 
@@ -601,6 +608,8 @@ export function SettingsScreen({ onOpenPaywall }: Props) {
             visible={deleteModalOpen}
             busy={isDeleting}
             error={deleteError}
+            appleAccount={hasApple}
+            appleUnavailable={appleUnavailable}
             onClose={() => setDeleteModalOpen(false)}
             onConfirm={handleConfirmDelete}
           />

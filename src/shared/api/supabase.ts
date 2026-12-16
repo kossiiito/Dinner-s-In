@@ -55,6 +55,22 @@ export function getSupabase(): SupabaseClient {
   return client;
 }
 
+/**
+ * A throwaway client for confirming an identity without touching the signed-in session.
+ * It persists nothing, so its PKCE verifier and tokens live in memory only.
+ */
+export function createIsolatedSupabase(): SupabaseClient {
+  return createClient(configuredSupabaseUrl(), env.supabaseAnonKey || 'anon-key-not-configured', {
+    auth: {
+      storageKey: 'mealbuddy.isolated-auth',
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      flowType: 'pkce',
+    },
+  });
+}
+
 export {
   formatSupabaseNetworkError,
   getSupabaseConfigError,

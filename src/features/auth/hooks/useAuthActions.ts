@@ -89,7 +89,24 @@ async function applyAuthCallback(url: string): Promise<void> {
   passwordRecoveryPending = decision.kind === 'recovery';
 }
 
+let isolatedSignInActive = false;
+
+/**
+ * Runs a sign-in on a separate client. It shares the callback address, so the app's
+ * deep-link listener must not redeem that link (or a pending recovery) meanwhile.
+ */
+export async function runIsolatedSignIn<T>(task: () => Promise<T>): Promise<T> {
+  isolatedSignInActive = true;
+  try {
+    return await task();
+  } finally {
+    isolatedSignInActive = false;
+  }
+}
+
 export function createSessionFromUrl(url: string): Promise<void> {
+  // Checked at call time: the listener runs before the browser call resumes.
+  if (isolatedSignInActive) return Promise.resolve();
   return enqueue(() => applyAuthCallback(url));
 }
 

@@ -33,6 +33,10 @@ export function oauthProviderIds(user: IdentityProviderSource | null | undefined
   return OAUTH_PROVIDER_ORDER.filter((provider) => present.has(provider));
 }
 
+export function hasAppleIdentity(user: IdentityProviderSource | null | undefined): boolean {
+  return oauthProviderIds(user).includes('apple') || (user?.app_metadata?.providers?.includes('apple') ?? false);
+}
+
 export function signInMethodSummary(user: IdentityProviderSource | null | undefined): string {
   const labels: string[] = [];
   if (hasEmailIdentity(user)) labels.push('Email');

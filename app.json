@@ -13,6 +13,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.dinnersin.app",
+      "entitlements": { "com.apple.developer.applesignin": ["Default"] },
       "buildNumber": "1",
       "infoPlist": {
         "NSCameraUsageDescription": "Photograph store receipts to add items to your pantry.",

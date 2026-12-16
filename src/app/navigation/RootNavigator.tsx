@@ -69,6 +69,7 @@ import {
   TabTransitionProvider,
   useTabTransitionDirection,
 } from './TabScreenTransition';
+import { useColdStartSplash } from './useColdStartSplash';
 
 
 
@@ -222,24 +223,32 @@ export function RootNavigator() {
       isPasswordRecovery ||
       ['ready', 'needs_onboarding', 'error'].includes(preferencesStatus));
 
+  const { showSplash, onArtworkShown } = useColdStartSplash(isReady);
+
   const hideNativeSplash = useCallback(() => {
     void SplashScreen.hideAsync().catch(() => undefined);
   }, []);
 
+  const handleArtworkReady = useCallback(() => {
+    hideNativeSplash();
+    onArtworkShown();
+  }, [hideNativeSplash, onArtworkShown]);
+
   useEffect(() => {
-    // Fast path: state resolved before the JS splash artwork painted, so the
-    // navigator is the first real frame and can uncover the native splash.
-    if (isReady) {
+    // Covers the case where the JS splash artwork never reported: the navigator
+    // is then the first real frame and has to uncover the native splash. While
+    // the artwork is still loading, the native splash must stay up.
+    if (!showSplash) {
       hideNativeSplash();
     }
-  }, [isReady, hideNativeSplash]);
+  }, [showSplash, hideNativeSplash]);
 
   // The native splash on Android 12+ can only be a small centred icon, so hand
   // over to the fullscreen artwork as soon as that artwork has painted rather
   // than sitting on the icon-only frame for the whole bootstrap. Both layers
   // share the same terracotta background, so the swap shows no white flash.
-  if (!isReady) {
-    return <LoadingScreen onArtworkReady={hideNativeSplash} />;
+  if (showSplash) {
+    return <LoadingScreen onArtworkReady={handleArtworkReady} />;
   }
 
 

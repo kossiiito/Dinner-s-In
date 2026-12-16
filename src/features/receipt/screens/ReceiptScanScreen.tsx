@@ -612,19 +612,29 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
   qtyInput: {
     width: 64,
+    minHeight: 44,
     ...typography.input,
+    // iOS places single-line TextInput text low when lineHeight is set.
+    lineHeight: undefined,
+    textAlign: 'center',
+    textAlignVertical: 'center',
     borderWidth: 1,
     borderRadius: radius.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
+    // Narrow side padding so values like "1.502" are not clipped.
+    paddingHorizontal: spacing.xs,
+    paddingVertical: 0,
   },
   unitInput: {
     width: 72,
+    minHeight: 44,
     ...typography.input,
+    lineHeight: undefined,
+    textAlign: 'center',
+    textAlignVertical: 'center',
     borderWidth: 1,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
+    paddingVertical: 0,
   },
   removeBtn: {
     width: 32,

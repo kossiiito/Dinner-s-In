@@ -27,13 +27,19 @@
  *
  * `recipes` is a global deterministic cache keyed by cache_key and holds no
  * personal data, so it is intentionally left untouched.
+ *
+ * A client may send `apple_refresh_token` from a fresh Sign in with Apple. It is revoked
+ * after the account is deleted and reported as `apple_revoked`; it is never stored or
+ * logged, and a failed or unconfigured revocation does not fail the deletion. Needs the
+ * APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY and APPLE_SERVICES_ID secrets.
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 
 import { newRequestId } from '../_shared/errorResponse.ts';
-import { authDeleteFailedResponse, deleteAccountUnexpectedResponse } from './errorResponses.ts';
-import { purgeAccountData } from './purgeAccount.ts';
+import { revokeAppleToken } from './appleRevoke.ts';
+import { deleteAccount, readAppleToken } from './deleteAccount.ts';
+import { deleteAccountUnexpectedResponse } from './errorResponses.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -74,14 +80,14 @@ Deno.serve(async (req) => {
     const userId = userData.user.id;
     const admin = createClient(supabaseUrl, serviceRoleKey);
 
-    const { deleted, storage_failed } = await purgeAccountData(admin, userId, requestId);
-
-    const { error: authDeleteError } = await admin.auth.admin.deleteUser(userId);
-    if (authDeleteError) {
-      return authDeleteFailedResponse(authDeleteError, requestId, storage_failed, deleted, corsHeaders);
-    }
-
-    return jsonResponse({ success: true, user_id: userId, deleted, storage_failed });
+    return await deleteAccount({
+      admin,
+      userId,
+      appleToken: await readAppleToken(req),
+      requestId,
+      headers: corsHeaders,
+      revoke: (token, id) => revokeAppleToken(token, id, { env: (name) => Deno.env.get(name) }),
+    });
   } catch (err) {
     if (err instanceof Response) return err;
     return deleteAccountUnexpectedResponse(err, requestId, corsHeaders);

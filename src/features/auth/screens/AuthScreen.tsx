@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, TextInput, View, ViewStyle } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, View, ViewStyle } from 'react-native';
 
 import { MIN_PASSWORD_LENGTH, useAuthActions } from '@/features/auth/hooks/useAuthActions';
 import { useAuthSession } from '@/features/auth/hooks/useAuthSession';
@@ -12,6 +12,7 @@ import { useAppTheme } from '@/shared/theme/ThemeProvider';
 import { AppText } from '@/shared/ui/AppText';
 import { PrimaryButton } from '@/shared/ui/PrimaryButton';
 import { Screen } from '@/shared/ui/Screen';
+import { openHttps } from '@/shared/utils/openHttps';
 
 type Step = 'providers' | 'forgot' | 'reset';
 type PasswordMode = 'login' | 'register';
@@ -22,10 +23,6 @@ const LINK_HIT_SLOP = { top: 14, bottom: 14, left: 12, right: 12 };
 
 function isValidEmail(value: string): boolean {
   return EMAIL_SHAPE.test(value.trim());
-}
-
-function openHttps(url: string) {
-  if (url.startsWith('https://')) void Linking.openURL(url);
 }
 
 export function AuthScreen() {

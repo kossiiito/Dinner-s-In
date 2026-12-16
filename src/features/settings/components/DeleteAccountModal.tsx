@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { bg } from '@/shared/i18n/strings';
 import { cardShadow } from '@/shared/theme/shadows';
@@ -16,9 +16,20 @@ type Props = {
   onConfirm: () => void;
   busy?: boolean;
   error?: string | null;
+  appleAccount?: boolean;
+  /** Apple could not be asked, so confirming deletes without revoking. */
+  appleUnavailable?: boolean;
 };
 
-export function DeleteAccountModal({ visible, onClose, onConfirm, busy, error }: Props) {
+export function DeleteAccountModal({
+  visible,
+  onClose,
+  onConfirm,
+  busy,
+  error,
+  appleAccount,
+  appleUnavailable,
+}: Props) {
   const { palette, scheme } = useAppTheme();
   const [confirmText, setConfirmText] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -80,9 +91,19 @@ export function DeleteAccountModal({ visible, onClose, onConfirm, busy, error }:
               ]}
             >
               <AppText variant="caption" style={{ color: palette.text }}>
-                {bg.settings.deleteModalSubscriptionWarning}
+                {Platform.OS === 'ios'
+                  ? bg.settings.deleteModalSubscriptionWarningIos
+                  : bg.settings.deleteModalSubscriptionWarningAndroid}
               </AppText>
             </View>
+
+            {appleUnavailable ? (
+              <AppText variant="caption" accessibilityLiveRegion="polite" style={{ color: palette.danger }}>
+                {`${bg.settings.deleteAppleUnavailable} ${bg.settings.appleRevokeSteps}`}
+              </AppText>
+            ) : appleAccount ? (
+              <AppText variant="caption">{bg.settings.deleteAppleReauthNote}</AppText>
+            ) : null}
 
             <Input
               label={bg.settings.deleteModalConfirmLabel}
@@ -110,7 +131,13 @@ export function DeleteAccountModal({ visible, onClose, onConfirm, busy, error }:
                 style={styles.actionBtn}
               />
               <PrimaryButton
-                title={busy ? bg.settings.deleteModalDeleting : bg.settings.deleteModalConfirm}
+                title={
+                  busy
+                    ? bg.settings.deleteModalDeleting
+                    : appleUnavailable
+                      ? bg.settings.deleteModalConfirmAnyway
+                      : bg.settings.deleteModalConfirm
+                }
                 variant="primary"
                 onPress={handleConfirm}
                 loading={busy}
