@@ -8,7 +8,7 @@ The mobile app and its backend.
 |---|---|
 | Mobile app: Dinner's In / MealBuddy (Expo + Supabase) | `src/`, `supabase/`, `assets/`, `app.json`, `eas.json`, `scripts/gen_ingredient_seed.ts`, `scripts/ingest_seed_recipes.ts`, `scripts/sql/` |
 
-`web-home/` and `web-home-preview/` are separate Vite landing pages. `graphify-out/GRAPH_REPORT.md` is a generated code map.
+`web-home/` is a separate Vite landing page. `graphify-out/GRAPH_REPORT.md` is a generated code map.
 
 ## Session discipline
 
